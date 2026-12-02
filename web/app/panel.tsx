@@ -1,6 +1,8 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
+import { AvisosGastos, type Aviso } from './avisos-gastos';
+import { DatosFacturacion } from './facturacion';
 import { Empleados } from './empleados';
 import { RevisionSolicitud, ReferenciaViaje } from './solicitudes';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
@@ -10,16 +12,17 @@ import { Operacion, type Expediente } from './operacion';
 import { Cobranza, type EstadoCobranza } from './cobranza';
 
 type Business = { id: string; name: string; status: string; canOpen: boolean; canDelete: boolean; nextStatus: string | null };
-type Profile = { email: string; superAdmin: boolean; canRegisterBusiness: boolean; businesses: Business[] };
+type Profile = { email: string; solicitudAcceso?: { estado: string; rol: string; negocio: string; motivo: string | null } | null; superAdmin: boolean; canRegisterBusiness: boolean; businesses: Business[] };
 type Details = {
   role: string;
+  permisos?: { solicitarViajes: boolean };
   canManageTrips: boolean;
   canManageWorkers: boolean;
   requests: { id: string; datos: DatosApertura; status: 'pendiente' | 'devuelta' | 'aprobada' | 'cancelada' | 'pendiente_correccion'; version: number; source_trip_id: string | null; reason: string | null;
     trip_id: string | null; email: string; can_approve: boolean;
     history: { id: number; action: string; email: string; created_at: string; reason: string | null }[] | null }[];
-  trips: { id: string; reference: string; customer: string; assigned: string[]; apertura: DatosApertura | null; can_open: boolean; vehicle: DatosApertura; vehicle_assigned: boolean; can_assign_vehicle: boolean; reasignado_en: string | null; cerrado_en: string | null }[];
-  members: { user_id: string; email: string; role: 'administrador' | 'encargado'; can_manage_workers: boolean }[];
+  trips: { id: string; reference: string; customer: string; assigned: string[]; apertura: DatosApertura | null; can_open: boolean; vehicle: DatosApertura; vehicle_assigned: boolean; can_assign_vehicle: boolean; reasignado_en: string | null; cancelado_en: string | null; cerrado_en: string | null }[];
+  members: { user_id: string; email: string; role: 'administrador' | 'encargado' | 'estibador'; can_manage_workers: boolean }[];
   history: { id: string; action: string; email: string; created_at: string; details: Record<string, string> }[];
 };
 const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
@@ -37,7 +40,7 @@ async function request<T>(path: string, token = '', method = 'GET', body?: objec
   return data as T;
 }
 
-type Apartado = 'inicio' | 'viajes' | 'solicitudes' | 'cobranza' | 'administracion';
+type Apartado = 'inicio' | 'compras' | 'viajes' | 'solicitudes' | 'cobranza' | 'administracion';
 const menuNegocio: { id: Apartado; etiqueta: string; administrativo?: boolean }[] = [
   { id: 'inicio', etiqueta: 'Inicio' }, { id: 'viajes', etiqueta: 'Viajes' },
   { id: 'solicitudes', etiqueta: 'Solicitudes' },
@@ -63,6 +66,7 @@ export default function Panel() {
   const [business, setBusiness] = useState<Business | null>(null);
   const [details, setDetails] = useState<Details | null>(null);
   const [register, setRegister] = useState(false);
+  const [negociosRegistro, setNegociosRegistro] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -76,10 +80,11 @@ export default function Panel() {
   const consultarEmpleados = useCallback(<T,>(sufijo: string, method?: string, body?: object) =>
     request<T>('/businesses/' + negocioEmpleados?.id + '/members' + sufijo, token, method, body),
   [negocioEmpleados?.id, token]);
-  const encargados = details?.members.filter(item => item.role === 'encargado') ?? [];
+  const encargados = details?.members.filter(item => ['encargado','estibador'].includes(item.role)) ?? [];
   const base = '/businesses/' + business?.id;
 
   const rutaOperacion = base + '/trips/' + viaje + '/operation';
+  const cargarAvisos = useCallback(() => request<Aviso[]>(base + '/avisos-gastos',token),[base,token]);
   const cargarOperacion = useCallback(() => request<Expediente>(rutaOperacion, token), [rutaOperacion, token]);
   const registrarOperacion = (datos: object) => request(rutaOperacion, token, 'POST', datos);
 
@@ -154,19 +159,20 @@ export default function Panel() {
     guardarRuta(business.id, valor, seleccionar);
     setApartado(valor);
     setViajeSeleccionado(seleccionar);
-    setViaje(valor === 'viajes' && details?.trips.some(item => item.id === seleccionar && item.can_open) ? seleccionar : null);
+    setViaje((valor === 'viajes' || valor === 'compras') && details?.trips.some(item => item.id === seleccionar && item.can_open) ? seleccionar : null);
     setCaptura(null);
   }
 
   function recuperarVista(contenido: Details | null) {
     const contexto = new URLSearchParams(window.location.search);
-    const destino = menuNegocio.find(item => item.id === contexto.get('apartado') &&
+    const destino = contexto.get('apartado') === 'compras' && contenido?.canManageTrips
+      ? 'compras' : menuNegocio.find(item => item.id === contexto.get('apartado') &&
       (!item.administrativo || contenido?.canManageTrips))?.id ?? 'inicio';
     const seleccionado = contenido?.trips.find(item => item.id === contexto.get('viaje'));
-    const folio = seleccionado && (destino === 'viajes' || destino === 'cobranza') ? seleccionado.id : '';
+    const folio = seleccionado && (destino === 'viajes' || destino === 'compras' || destino === 'cobranza') ? seleccionado.id : '';
     setApartado(destino);
     setViajeSeleccionado(folio);
-    setViaje(destino === 'viajes' && seleccionado?.can_open ? folio : null);
+    setViaje((destino === 'viajes' || destino === 'compras') && seleccionado?.can_open ? folio : null);
     setCaptura(null);
   }
 
@@ -261,7 +267,10 @@ export default function Panel() {
       <form key={String(register)} onSubmit={event => submit(event, async data => {
         const body = { email: data.get('email'), password: data.get('password') };
         if (register) {
-          const result = await request<{ message: string }>('/auth/register', '', 'POST', body);
+          const result = await request<{ message: string }>('/auth/register', '', 'POST', { ...body,
+            nombre: data.get('nombre'), alias: data.get('alias'), negocio: data.get('negocio'),
+            rolSolicitado: data.get('rolSolicitado'),
+          });
           setRegister(false);
           setNotice(result.message);
           return;
@@ -276,18 +285,47 @@ export default function Panel() {
           if (negocio) recuperarVista(await select(negocio, session.accessToken));
         }
       })}>
+        {register && <>
+          <label>Nombre completo<input name="nombre" autoComplete="name" minLength={2} maxLength={150} required /></label>
+          <label>Alias o apodo<input name="alias" autoComplete="nickname" maxLength={80} required /></label>
+          <label>Negocio<select name="negocio" required defaultValue="">
+            <option value="" disabled>Selecciona un negocio</option>
+            {negociosRegistro.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+          </select></label>
+          <label>Rol solicitado<select name="rolSolicitado" required defaultValue="">
+            <option value="" disabled>Selecciona un rol</option>
+            <option value="estibador">Estibador</option><option value="encargado">Encargado</option>
+            <option value="administrador">Administrador</option>
+          </select></label>
+        </>}
         <label>Correo<input name="email" type="email" autoComplete="email" required /></label>
         <label>Contraseña<input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} minLength={8} required /></label>
         <button disabled={busy}>{register ? 'Crear cuenta' : 'Entrar'}</button>
       </form>
       {register ? <Volver etiqueta="Volver al inicio de sesión" disabled={busy} onClick={() => {
         if (confirmarSalida()) setRegister(false);
-      }} /> : <button type="button" className="secondary" disabled={busy} onClick={() => setRegister(true)}>
+      }} /> : <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => {
+        setNegociosRegistro(await request('/auth/negocios'));
+        setRegister(true);
+      })}>
         Crear cuenta
       </button>}
     </section> : rutaEmpleados ? negocioEmpleados ? <Empleados
       key={negocioEmpleados.id} nombre={negocioEmpleados.name}
       consultar={consultarEmpleados}
+      abrirCompras={negocioEmpleados.canDelete ? () => {
+        if (!confirmarSalida()) return;
+        void run(async () => {
+          const contenido = await select(negocioEmpleados);
+          if (!contenido?.canManageTrips) throw new Error('Tu rol no puede administrar compras.');
+          setApartado('compras');
+          setViajeSeleccionado('');
+          setViaje(null);
+          setCaptura(null);
+          router.push('/?' + new URLSearchParams({ negocio: negocioEmpleados.id, apartado: 'compras' }));
+        });
+      } : undefined}
+
       volver={() => void run(async () => {
         await select(negocioEmpleados);
         setApartado('administracion');
@@ -298,6 +336,8 @@ export default function Panel() {
       </section> : <>
       <h1>{profile.superAdmin ? 'Administración general' : 'Mis negocios'}</h1>
       <p>{profile.email}</p>
+      {profile.solicitudAcceso && <p>Solicitud de acceso {profile.solicitudAcceso.estado} · {profile.solicitudAcceso.negocio}
+        {' · '}{profile.solicitudAcceso.rol}{profile.solicitudAcceso.motivo && ' · ' + profile.solicitudAcceso.motivo}</p>}
       <div className="workspace">
         <aside className="panel">
           <h2>Negocios</h2>
@@ -353,7 +393,7 @@ export default function Panel() {
               setBusiness(null); setDetails(null); setViaje(null); setViajeSeleccionado(''); setApartado('inicio'); setCaptura(null); setEliminar(false);
             }} />
             <h2>{business.name}</h2>
-            {details && !details.canManageTrips && captura !== 'nueva' && <button type="button" disabled={busy} onClick={() => abrirCaptura('nueva')}>
+            {details && !details.canManageTrips && details.permisos?.solicitarViajes && captura !== 'nueva' && <button type="button" disabled={busy} onClick={() => abrirCaptura('nueva')}>
               {details.canManageTrips ? 'Registrar viaje' : 'Solicitar viaje'}
             </button>}
           </div>
@@ -370,6 +410,7 @@ export default function Panel() {
               }}>Empleados</button>
               <button type="button" disabled={busy} onClick={() => void run(exportarNegocio)}>Exportar viajes</button>
             </div>}
+          {business.canOpen && details?.canManageTrips && <DatosFacturacion key={base} ruta={base + '/facturacion'} token={token} />}
           {business.nextStatus && <form onSubmit={event => submit(event, data =>
             write(base + '/status', { status: business.nextStatus, reason: data.get('reason') }, 'PATCH'))}>
             <label>Motivo<input name="reason" minLength={3} maxLength={300} required /></label>
@@ -389,6 +430,7 @@ export default function Panel() {
             onClick={() => setEliminar(true)}>Eliminar negocio</button>)}
           </>}
           {details && apartado === 'inicio' && <section>
+            {!details.canManageTrips && <AvisosGastos cargar={cargarAvisos} />}
             <h3>Pendientes</h3>
             <h4>{details.canManageTrips ? 'Solicitudes por revisar' : 'Solicitudes por corregir'}</h4>
             {details.requests.filter(item => details.canManageTrips ? item.status === 'pendiente' :
@@ -401,39 +443,50 @@ export default function Panel() {
             {!details.requests.some(item => details.canManageTrips ? item.status === 'pendiente' :
               ['devuelta','pendiente_correccion'].includes(item.status)) && <p>Sin solicitudes pendientes.</p>}
             <h4>{details.canManageTrips ? 'Viajes abiertos' : 'Mis viajes asignados'}</h4>
-            {details.trips.filter(item => !item.cerrado_en && !item.reasignado_en).map(item => <p key={item.id}>
+            {details.trips.filter(item => !item.cerrado_en && !item.reasignado_en && !item.cancelado_en).map(item => <p key={item.id}>
               <button type="button" className="secondary" onClick={() => cambiarApartado('viajes', item.id)}>
                 {item.reference} · {item.customer} · {item.can_open ? 'Ver expediente' : 'Apertura pendiente'}
               </button>
             </p>)}
-            {!details.trips.some(item => !item.cerrado_en && !item.reasignado_en) && <p>Sin viajes abiertos.</p>}
+            {!details.trips.some(item => !item.cerrado_en && !item.reasignado_en && !item.cancelado_en) && <p>Sin viajes abiertos.</p>}
             {details.canManageTrips && <button type="button" className="secondary"
               onClick={() => cambiarApartado('cobranza')}>Consultar saldos</button>}
           </section>}
           {details?.canManageTrips && apartado === 'cobranza' &&
             <Cobranza key={business.id} viajeFiltrado={viajeSeleccionado} limpiarFiltro={() => cambiarApartado('cobranza')} cargar={cargarCobranza} registrar={registrarCobranza} />}
           {details && apartado !== 'cobranza' && <>
-            {apartado === 'viajes' && <>
-            <h3>Viajes</h3>
-            {details.canManageTrips && <>
+            {apartado === 'compras' && !viajeSeleccionado && <>
+              <h3>Comprar a productores</h3>
+              {!details.trips.length ? <p>Aún no hay viajes disponibles.</p> :
+                <label>Elegir viaje<select value="" disabled={busy}
+                  onChange={event => cambiarApartado('compras', event.target.value)}>
+                  <option value="" disabled>Selecciona un viaje</option>
+                  {details.trips.map(item => <option key={item.id} value={item.id}>
+                    {item.reference} · {item.customer} · {item.cancelado_en ? 'Cancelado' : item.reasignado_en ? 'Reasignado' : item.cerrado_en ? 'Cerrado' : 'Abierto'}
+                  </option>)}
+                </select></label>}
+            </>}
+            {(apartado === 'viajes' || (apartado === 'compras' && viajeSeleccionado)) && <>
+            <h3>{apartado === 'compras' ? 'Comprar a productores' : 'Viajes'}</h3>
+            {apartado === 'viajes' && details.canManageTrips && <>
               {captura === 'nueva' ? <Apertura titulo="Registrar viaje" busy={busy} volver={() => setCaptura(null)}
                 enviar={enviarApertura(base + '/trips', 'POST')} /> :
                 <button type="button" disabled={busy} onClick={() => abrirCaptura('nueva')}>Registrar viaje</button>}
             </>}
             {!details.trips.length && <p>Aún no hay viajes disponibles.</p>}
-            {[...details.trips].sort((a,b) => Number(Boolean(a.cerrado_en || a.reasignado_en)) -
-              Number(Boolean(b.cerrado_en || b.reasignado_en)))
+            {[...details.trips].sort((a,b) => Number(Boolean(a.cerrado_en || a.reasignado_en || a.cancelado_en)) -
+              Number(Boolean(b.cerrado_en || b.reasignado_en || b.cancelado_en)))
               .filter(trip => !viajeSeleccionado || trip.id === viajeSeleccionado).map(trip => <article id={'viaje-' + trip.id} key={trip.id}>
-              <strong>{trip.reference}</strong> · {trip.customer} · {trip.reasignado_en ? 'Reasignado' : trip.cerrado_en ? 'Cerrado' : 'Abierto'}
-              {viajeSeleccionado && !viaje && <p><Volver etiqueta="Volver al listado de viajes"
-                onClick={() => cambiarApartado('viajes')} /></p>}
+              <strong>{trip.reference}</strong> · {trip.customer} · {trip.cancelado_en ? 'Cancelado' : trip.reasignado_en ? 'Reasignado' : trip.cerrado_en ? 'Cerrado' : 'Abierto'}
+              {viajeSeleccionado && !viaje && <p><Volver etiqueta={apartado === 'compras' ? 'Volver al selector de viajes' : 'Volver al listado de viajes'}
+                onClick={() => cambiarApartado(apartado === 'compras' ? 'compras' : 'viajes')} /></p>}
               {trip.can_open ? <p>{viaje === trip.id ?
-                <Volver etiqueta="Volver al listado de viajes" disabled={busy}
-                  onClick={() => cambiarApartado('viajes')} /> :
+                <Volver etiqueta={apartado === 'compras' ? 'Volver al selector de viajes' : 'Volver al listado de viajes'} disabled={busy}
+                  onClick={() => cambiarApartado(apartado === 'compras' ? 'compras' : 'viajes')} /> :
                 <button type="button" className="secondary" disabled={busy} onClick={() => {
-                  cambiarApartado('viajes', trip.id);
+                  cambiarApartado(apartado === 'compras' ? 'compras' : 'viajes', trip.id);
                 }}>Abrir expediente</button>}</p> :
-                details.canManageTrips && !trip.reasignado_en ? captura === trip.id ?
+                details.canManageTrips && !trip.reasignado_en && !trip.cancelado_en ? captura === trip.id ?
                   <Apertura key={trip.id} titulo="Guardar apertura" busy={busy} folioFijo vehiculoFijo={trip.vehicle_assigned}
                     inicial={{ reference: trip.reference, customer: trip.customer, ...trip.vehicle }} volver={() => setCaptura(null)}
                     enviar={enviarApertura(base + '/trips/' + trip.id + '/opening', 'PATCH')} />
@@ -447,8 +500,19 @@ export default function Panel() {
                   enviar={enviarApertura(base + '/trips/' + trip.id + '/vehicle', 'PATCH')} /> :
                 <p><button type="button" className="secondary" disabled={busy}
                   onClick={() => abrirCaptura('vehiculo-' + trip.id)}>Asignar vehículo</button></p>)}
+              {!trip.cerrado_en && !trip.reasignado_en && !trip.cancelado_en && <details>
+                <summary>Cancelar viaje</summary>
+                <form onSubmit={event => submit(event, datos => write(base + '/trips/' + trip.id + '/operation',
+                  { accion: 'cancelarViaje', motivo: datos.get('motivo') }))}>
+                  <p>El viaje dejará de aparecer entre los abiertos y se conservará en el historial.</p>
+                  <label>Motivo de cancelación<input name="motivo" required maxLength={200} /></label>
+                  <button disabled={busy}>Confirmar cancelación</button>
+                </form>
+              </details>}
               {viaje === trip.id && <>
-                <Operacion key={trip.id} aperturaViaje={trip.apertura} vehiculo={trip.vehicle}
+                <Operacion key={apartado + ':' + trip.id} seccionInicial={apartado === 'compras' ? 'compras' : 'resumen'} aperturaViaje={trip.apertura} vehiculo={trip.vehicle}
+                  claveBorrador={`ponitero:ticket:${profile.email}:${business.id}:${trip.id}`}
+                  facturacion={{ token, cliente:trip.customer, catalogo:base + '/facturacion', ruta:base + '/trips/' + trip.id + '/remision' }}
                   abrirCobranza={() => cambiarApartado('cobranza', trip.id)} cargar={cargarOperacion} registrar={registrarOperacion} administra={details.canManageTrips}
                   encargados={encargados} asignado={trip.assigned.length === 1 ? trip.assigned[0] : ''}
                   reasignar={async datos => {
@@ -458,7 +522,7 @@ export default function Panel() {
               </>}
               {details.canManageTrips && <>
                 <p>{encargados.filter(item => trip.assigned.includes(item.user_id)).map(item => item.email).join(', ') || 'Sin encargado asignado'}</p>
-                {!trip.reasignado_en && encargados.some(item => !trip.assigned.includes(item.user_id)) && <form onSubmit={event => submit(event, data =>
+                {!trip.reasignado_en && !trip.cancelado_en && encargados.some(item => !trip.assigned.includes(item.user_id)) && <form onSubmit={event => submit(event, data =>
                   write(base + '/trips/' + trip.id + '/assignments', { userId: data.get('userId') }))}>
                   <label>Encargado<select name="userId" required defaultValue="">
                     <option value="" disabled>Selecciona una cuenta</option>
@@ -496,7 +560,7 @@ export default function Panel() {
                 {details.canManageTrips && solicitud.status === 'pendiente' && <RevisionSolicitud
                   key={solicitud.id + ':' + solicitud.version} inicial={solicitud.datos} puedeAprobar={solicitud.can_approve}
                   busy={busy} resolver={datos => run(() => write(path + '/review', { ...datos, version: solicitud.version }))} />}
-                {details.role === 'encargado' && ['devuelta','pendiente_correccion'].includes(solicitud.status) && (
+                {details.permisos?.solicitarViajes && ['encargado','estibador'].includes(details.role) && ['devuelta','pendiente_correccion'].includes(solicitud.status) && (
                   captura === solicitud.id ? <Apertura key={solicitud.id} titulo="Reenviar solicitud" busy={busy}
                     inicial={solicitud.datos} volver={() => setCaptura(null)} enviar={enviarApertura(path, 'PATCH')} /> :
                     <button type="button" disabled={busy} onClick={() => abrirCaptura(solicitud.id)}>Corregir solicitud</button>

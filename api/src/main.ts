@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException,
-  Delete, Get, Headers, HttpCode, Module, NotFoundException, Param, Patch, Post, Query as ParamQuery, UnauthorizedException,
+  Delete, Get, Headers, HttpCode, Module, NotFoundException, Param, Patch, Post, Query as ParamQuery, StreamableFile, UnauthorizedException,
 } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ApiBearerAuth, ApiBody, DocumentBuilder, SwaggerModule, type SchemaObject } from '@nestjs/swagger';
@@ -10,6 +10,7 @@ import postgres from 'postgres';
 import { z } from 'zod';
 import { apertura, acuerdosDeApertura, crearViaje, vehiculo, verificarPlacas } from './apertura';
 import { expediente, operacion, registrarOperacion } from './operacion';
+import { borradorRemision, cargaRemision, fichaFacturacion, pdfRemision } from './facturacion';
 import { cobro, estadoCobranza, registrarCobro } from './cobranza';
 
 function env(name: string) {
@@ -26,14 +27,33 @@ type Query = postgres.Sql | postgres.TransactionSql;
 const uuid = z.uuid();
 const email = z.email().max(254);
 const credentials = z.object({ email, password: z.string().min(8).max(72) });
+const registroCuenta = credentials.extend({
+  nombre: z.string().trim().min(2).max(150),
+  alias: z.string().trim().min(1).max(80),
+  negocio: uuid,
+  rolSolicitado: z.enum(['estibador','encargado','administrador']),
+});
 const businessInput = z.object({ name: z.string().trim().min(2).max(100) });
 const reasonInput = z.string().trim().min(3).max(300);
 const statusInput = z.object({ status: z.enum(['aprobado', 'suspendido']), reason: reasonInput });
 const memberInput = z.object({
-  email, role: z.enum(['administrador', 'encargado']), reason: reasonInput,
+  email, role: z.enum(['administrador', 'encargado', 'estibador']), reason: reasonInput,
   canManageWorkers: z.boolean().optional(),
 });
 const permissionInput = z.object({ canManageWorkers: z.boolean(), reason: reasonInput });
+const permisosOperativos = z.object({
+  solicitarViajes: z.boolean(), capturarTickets: z.boolean(), capturarGastos: z.boolean(), revisarOperaciones: z.boolean(),
+});
+const editarOperativo = permisosOperativos.extend({ role: z.enum(['encargado','estibador']), reason: reasonInput });
+const resolverAcceso = z.discriminatedUnion('accion', [
+  z.object({ accion: z.literal('aprobar') }),
+  z.object({ accion: z.literal('rechazar'), motivo: reasonInput }),
+]);
+const transferir = z.object({ email, reason: reasonInput, confirm: z.literal(true) });
+
+function esOperativo(rol: string) {
+  return rol === 'encargado' || rol === 'estibador';
+}
 const removalInput = z.object({ reason: reasonInput });
 const deletionInput = removalInput.extend({ confirm: z.literal(true) });
 const bulkRemoval = removalInput.extend({ userIds: z.array(uuid).min(1).refine(ids => new Set(ids).size === ids.length) });
@@ -66,24 +86,27 @@ async function isSuper(sql: Query, userId: string) {
 }
 
 async function audit(sql: Query, businessId: string, actorId: string, action: string, details: postgres.JSONValue) {
-  await sql`insert into campo.audit (business_id, actor_id, action, details)
-    values (${businessId}, ${actorId}, ${action}, ${sql.json(details)})`;
+  await sql`insert into campo.audit (business_id, actor_id, action, details,privado_super)
+    values (${businessId}, ${actorId}, ${action}, ${sql.json(details)},
+      exists(select 1 from campo.platform_admins where user_id=${actorId}))`;
 }
 
 async function access(sql: Query, businessId: string, userId: string, write: boolean | 'exclusive' = false, lock = false) {
   const superAdmin = await isSuper(sql, userId);
   const [business] = lock || write === 'exclusive'
-    ? await sql`select status from campo.businesses where id=${businessId} and deleted_at is null for update`
-    : await sql`select status from campo.businesses where id=${businessId} and deleted_at is null for share`;
-  const [member] = await sql`select role,can_manage_workers from campo.members
+    ? await sql`select status,owner_id from campo.businesses where id=${businessId} and deleted_at is null for update`
+    : await sql`select status,owner_id from campo.businesses where id=${businessId} and deleted_at is null for share`;
+  const [member] = await sql`select role,can_manage_workers,solicitar_viajes,capturar_tickets,capturar_gastos,revisar_operaciones from campo.members
     where business_id=${businessId} and user_id=${userId}`;
   if (!business || (!superAdmin && !member)) throw new NotFoundException('Negocio no encontrado.');
   if (!superAdmin && business.status !== 'aprobado' && write !== 'exclusive') {
     throw new ForbiddenException('El negocio requiere aprobación.');
   }
-  const role = superAdmin ? 'superadministrador' : member.role;
-  if (write && role === 'encargado') throw new ForbiddenException('Operación reservada al administrador.');
-  return { role, canManageWorkers: superAdmin || Boolean(member?.can_manage_workers), status: business.status };
+  const role = superAdmin ? 'superadministrador' : business.owner_id === userId ? 'dueno' : member.role;
+  if (write && esOperativo(role)) throw new ForbiddenException('Operación reservada al administrador.');
+  return { role, canManageWorkers: superAdmin || role === 'dueno' || Boolean(member?.can_manage_workers), status: business.status,
+    permisos: { solicitarViajes: Boolean(member?.solicitar_viajes), capturarTickets: Boolean(member?.capturar_tickets),
+      capturarGastos: Boolean(member?.capturar_gastos), revisarOperaciones: role === 'encargado' && Boolean(member?.revisar_operaciones) } };
 }
 
 function gastosVisibles(gastos: postgres.Row[]) {
@@ -93,6 +116,9 @@ function gastosVisibles(gastos: postgres.Row[]) {
 
 function conflict(error: unknown): never {
   if (error instanceof postgres.PostgresError && error.code === '23505') {
+    if (error.constraint_name === 'compras_negocio_folio_key') {
+      throw new ConflictException('Ese Folio de compra ya está registrado en este negocio.');
+    }
     throw new ConflictException('Ya existe un registro con esos datos.');
   }
   throw error;
@@ -106,13 +132,21 @@ class CampoController {
     return { ok: true };
   }
 
+  @Get('auth/negocios')
+  async negociosParaRegistro() {
+    return db`select id,name from campo.businesses where status='aprobado' and deleted_at is null order by lower(name),id`;
+  }
+
   @Post('auth/register')
-  @input(credentials)
+  @input(registroCuenta)
   async register(@Body() body: unknown) {
-    const { email, password } = parse(credentials, body);
-    const { error } = await auth().signUp({ email, password });
+    const { email, password, nombre, alias, negocio, rolSolicitado } = parse(registroCuenta, body);
+    const [disponible] = await db`select 1 from campo.businesses where id=${negocio} and status='aprobado' and deleted_at is null`;
+    if (!disponible) throw new BadRequestException('El negocio seleccionado no está disponible.');
+    const { error } = await auth().signUp({ email, password,
+      options: { data: { nombre, alias, negocio_solicitado: negocio, rol_solicitado: rolSolicitado } } });
     if (error) throw new BadRequestException('No se pudo registrar la cuenta.');
-    return { message: 'Cuenta registrada. Inicia sesión o confirma tu correo si es necesario.' };
+    return { message: 'Cuenta registrada. Confirma tu correo si se requiere. La solicitud de acceso queda pendiente.' };
   }
 
   @Post('auth/login')
@@ -130,15 +164,19 @@ class CampoController {
   async me(@Headers('authorization') header: string) {
     const user = await actor(header);
     const superAdmin = await isSuper(db, user.id);
-    const rows = await db`select b.id,b.name,b.status,m.role from campo.businesses b
+    const rows = await db`select b.id,b.name,b.status,case when b.owner_id=${user.id} then 'dueno' else m.role end role from campo.businesses b
       left join campo.members m on m.business_id=b.id and m.user_id=${user.id}
       where b.deleted_at is null and (${superAdmin} or m.user_id is not null) order by b.created_at desc`;
+    const [solicitudAcceso] = await db`select s.estado,s.rol,s.motivo,b.name negocio
+      from campo.solicitudes_acceso s join campo.businesses b on b.id=s.negocio
+      where s.usuario=${user.id} order by s.creada_en desc limit 1`;
     return {
       email: user.email, superAdmin,
-      canRegisterBusiness: !superAdmin && !rows.some(item => item.role === 'administrador'),
+      solicitudAcceso: solicitudAcceso ?? null,
+      canRegisterBusiness: !superAdmin && !rows.some(item => ['administrador','dueno'].includes(item.role)),
       businesses: rows.map(item => ({
         ...item,
-        canDelete: superAdmin || item.role === 'administrador',
+        canDelete: superAdmin || ['administrador','dueno'].includes(item.role),
         canOpen: superAdmin || item.status === 'aprobado',
         nextStatus: superAdmin ? (item.status === 'aprobado' ? 'suspendido' : 'aprobado') : null,
       })),
@@ -212,7 +250,7 @@ class CampoController {
     const { status, reason } = parse(statusInput, body);
     return db.begin(async sql => {
       if (!await isSuper(sql, user.id)) throw new ForbiddenException('Solo el superadministrador puede cambiar el estado.');
-      const [current] = await sql`select status from campo.businesses where id=${businessId} and deleted_at is null for update`;
+      const [current] = await sql`select status,owner_id from campo.businesses where id=${businessId} and deleted_at is null for update`;
       if (!current) throw new NotFoundException('Negocio no encontrado.');
       if (current.status === status || (current.status === 'pendiente' && status === 'suspendido')) {
         throw new ConflictException('Ese cambio de estado no está disponible.');
@@ -274,12 +312,12 @@ class CampoController {
     const user = await actor(header);
     const businessId = parse(uuid, id);
     return db.begin(async sql => {
-      const { role, canManageWorkers } = await access(sql, businessId, user.id);
-      const canManageTrips = role !== 'encargado';
+      const { role, canManageWorkers, permisos } = await access(sql, businessId, user.id);
+      const canManageTrips = !esOperativo(role);
       const trips = await sql`select t.id,t.reference,t.customer, case when ${canManageTrips} then t.apertura end apertura,
         (t.acuerdos is not null) as can_open,
-        coalesce(t.apertura ? 'canastos', false) as vehicle_assigned, t.reasignado_en, t.cerrado_en,
-        (t.cerrado_en is null and t.reasignado_en is null) as can_assign_vehicle,
+        coalesce(t.apertura ? 'vehiculo', false) as vehicle_assigned, t.reasignado_en, t.cerrado_en, t.cancelado_en,
+        (t.cerrado_en is null and t.reasignado_en is null and t.cancelado_en is null) as can_assign_vehicle,
         coalesce((
           select jsonb_object_agg(key,value) from jsonb_each(coalesce(t.apertura,t.acuerdos))
           where key in ('chofer','placas','vehiculo','canastos','tara')
@@ -293,21 +331,22 @@ class CampoController {
         )) order by t.created_at desc`;
       const members = canManageTrips ? await sql`select m.user_id,u.email,m.role,m.can_manage_workers from campo.members m
         join auth.users u on u.id=m.user_id where m.business_id=${businessId}
-          and m.role='encargado' order by u.email` : [];
+          and m.role in ('encargado','estibador') order by u.email` : [];
       const history = canManageTrips ? await sql`select a.id,a.action,a.details,a.created_at,u.email
         from campo.audit a join auth.users u on u.id=a.actor_id
-        where a.business_id=${businessId} order by a.id desc limit 50` : [];
+        where a.business_id=${businessId} and (not a.privado_super or ${role === 'superadministrador'}) order by a.id desc limit 50` : [];
       const requests = await sql`select r.id,r.datos,r.status,r.reason,r.trip_id,r.version,r.source_trip_id,u.email,
           (select json_agg(json_build_object('id',a.id,'action',a.action,'created_at',a.created_at,
             'email',actor.email,'reason',a.details->>'reason') order by a.id)
             from campo.audit a join auth.users actor on actor.id=a.actor_id
-            where a.business_id=r.business_id and a.details->>'requestId'=r.id::text) as history,
+            where a.business_id=r.business_id and (not a.privado_super or ${role === 'superadministrador'})
+              and a.details->>'requestId'=r.id::text) as history,
           exists(select 1 from campo.members m where m.business_id=r.business_id
-            and m.user_id=r.requester_id and m.role='encargado') as can_approve
+            and m.user_id=r.requester_id and m.role in ('encargado','estibador')) as can_approve
         from campo.trip_requests r join auth.users u on u.id=r.requester_id
         where r.business_id=${businessId} and (${canManageTrips} or r.requester_id=${user.id})
         order by r.created_at desc`;
-      return { role, canManageTrips, canManageWorkers, trips, members, history, requests };
+      return { role, canManageTrips, canManageWorkers, permisos, trips, members, history, requests };
     });
   }
 
@@ -322,13 +361,115 @@ class CampoController {
       const [count] = await sql`select count(*)::int total from campo.members where business_id=${businessId}`;
       const actualPage = Math.min(requested, Math.max(1, Math.ceil(count.total / 20)));
       const superAdmin = role === 'superadministrador';
+      const titular = role === 'dueno' || superAdmin;
       const members = await sql`select m.user_id,u.email,m.role,m.can_manage_workers,
-        (${superAdmin} and m.role='administrador') as can_edit,
-        (${superAdmin} or (${canManageWorkers} and m.role='encargado')) as can_remove
-        from campo.members m join auth.users u on u.id=m.user_id where m.business_id=${businessId}
-        order by lower(u.email),m.user_id limit 20 offset ${(actualPage - 1) * 20}`;
-      return { members, total: count.total, page: actualPage, superAdmin, canAdd: canManageWorkers };
+        m.solicitar_viajes,m.capturar_tickets,m.capturar_gastos,m.revisar_operaciones,
+        case when b.owner_id=m.user_id then 'dueno' else m.role end rol_efectivo,
+        (m.role in ('encargado','estibador') or (${titular} and b.owner_id<>m.user_id)) can_edit,
+        (b.owner_id<>m.user_id and (${titular} or (${canManageWorkers} and m.role in ('encargado','estibador')))) can_remove
+        from campo.members m join auth.users u on u.id=m.user_id join campo.businesses b on b.id=m.business_id
+        where m.business_id=${businessId} order by lower(u.email),m.user_id limit 20 offset ${(actualPage - 1) * 20}`;
+      return { members, total: count.total, page: actualPage, superAdmin, canAdd: canManageWorkers, canAddAdmin: titular };
     });
+  }
+
+  @Get('businesses/:id/members/solicitudes')
+  @ApiBearerAuth()
+  async solicitudesCuenta(@Headers('authorization') header: string, @Param('id') id: string) {
+    const user = await actor(header);
+    const negocio = parse(uuid, id);
+    return db.begin(async sql => {
+      const { role, canManageWorkers } = await access(sql, negocio, user.id, true);
+      return sql`select s.usuario,s.nombre,s.alias,s.rol,s.creada_en,u.email,
+        u.email_confirmed_at is not null confirmado,
+        (${['dueno','superadministrador'].includes(role)} or (${canManageWorkers} and s.rol<>'administrador')) puede_resolver
+        from campo.solicitudes_acceso s join auth.users u on u.id=s.usuario
+        where s.negocio=${negocio} and s.estado='pendiente' order by s.creada_en,s.usuario`;
+    });
+  }
+
+  @Post('businesses/:id/members/solicitudes/:usuario')
+  @ApiBearerAuth()
+  @input(resolverAcceso)
+  async resolverSolicitudCuenta(@Headers('authorization') header: string, @Param('id') id: string,
+    @Param('usuario') uid: string, @Body() body: unknown) {
+    const user = await actor(header);
+    const negocio = parse(uuid, id);
+    const usuario = parse(uuid, uid);
+    const datos = parse(resolverAcceso, body);
+    return db.begin(async sql => {
+      await access(sql, negocio, user.id, true, true);
+      const [solicitud] = await sql`select s.rol,s.estado,u.email_confirmed_at
+        from campo.solicitudes_acceso s join auth.users u on u.id=s.usuario
+        where s.negocio=${negocio} and s.usuario=${usuario}`;
+      if (!solicitud) throw new NotFoundException('Solicitud no encontrada.');
+      await this.memberAccess(sql, negocio, user.id, solicitud.rol);
+      if (solicitud.estado !== 'pendiente') throw new ConflictException('La solicitud ya fue resuelta. Recarga la lista.');
+      if (datos.accion === 'aprobar') {
+        if (!solicitud.email_confirmed_at) throw new ConflictException('La cuenta debe confirmar su correo.');
+        await sql`insert into campo.members(business_id,user_id,role,revisar_operaciones)
+          values(${negocio},${usuario},${solicitud.rol},${solicitud.rol === 'encargado'})`;
+      }
+      const estado = datos.accion === 'aprobar' ? 'aprobada' : 'rechazada';
+      const motivo = datos.accion === 'rechazar' ? datos.motivo : null;
+      await sql`update campo.solicitudes_acceso set estado=${estado},resuelta_por=${user.id},resuelta_en=now(),motivo=${motivo}
+        where negocio=${negocio} and usuario=${usuario}`;
+      await audit(sql, negocio, user.id, 'solicitud_cuenta_' + estado, { usuario, rol: solicitud.rol, motivo });
+      return { estado };
+    }).catch(conflict);
+  }
+
+  @Patch('businesses/:id/members/:memberId/operativo')
+  @ApiBearerAuth()
+  @input(editarOperativo)
+  async permisosParticipante(@Headers('authorization') header: string, @Param('id') id: string,
+    @Param('memberId') uid: string, @Body() body: unknown) {
+    const user = await actor(header);
+    const negocio = parse(uuid, id);
+    const usuario = parse(uuid, uid);
+    const datos = parse(editarOperativo, body);
+    return db.begin(async sql => {
+      await access(sql, negocio, user.id, true, true);
+      const [previo] = await sql`select role,solicitar_viajes,capturar_tickets,capturar_gastos,revisar_operaciones
+        from campo.members where business_id=${negocio} and user_id=${usuario} and role in ('encargado','estibador')`;
+      if (!previo) throw new NotFoundException('Participante operativo no encontrado.');
+      const revisar = datos.role === 'encargado' && datos.revisarOperaciones;
+      const [nuevo] = await sql`update campo.members set role=${datos.role},solicitar_viajes=${datos.solicitarViajes},
+        capturar_tickets=${datos.capturarTickets},capturar_gastos=${datos.capturarGastos},revisar_operaciones=${revisar}
+        where business_id=${negocio} and user_id=${usuario}
+        returning role,solicitar_viajes,capturar_tickets,capturar_gastos,revisar_operaciones`;
+      const porRevisar = previo.role === 'encargado' && datos.role === 'estibador' ? await sql`
+        select t.id,t.reference from campo.assignments a join campo.trips t on t.id=a.trip_id
+        where a.business_id=${negocio} and a.user_id=${usuario} and t.cerrado_en is null
+          and t.reasignado_en is null and t.cancelado_en is null order by t.reference` : [];
+      await audit(sql, negocio, user.id, 'cambio_permiso_operativo', { usuario, previo, nuevo, motivo: datos.reason } as postgres.JSONValue);
+      return { nuevo, porRevisar };
+    });
+  }
+
+  @Post('businesses/:id/members/transferir-titularidad')
+  @ApiBearerAuth()
+  @input(transferir)
+  async transferirTitularidad(@Headers('authorization') header: string, @Param('id') id: string, @Body() body: unknown) {
+    const user = await actor(header);
+    const negocio = parse(uuid, id);
+    const { email, reason } = parse(transferir, body);
+    return db.begin(async sql => {
+      const { role } = await access(sql, negocio, user.id, true, true);
+      if (role !== 'superadministrador') throw new ForbiddenException('Solo el superadministrador puede transferir la titularidad.');
+      const [titular] = await sql`select owner_id from campo.businesses where id=${negocio}`;
+      const [cuenta] = await sql`select id from auth.users where lower(email)=lower(${email}) and email_confirmed_at is not null`;
+      if (!cuenta) throw new NotFoundException('La nueva persona titular debe confirmar su cuenta.');
+      if (cuenta.id === titular.owner_id) throw new ConflictException('La cuenta ya es titular del negocio.');
+      await sql`insert into campo.members(business_id,user_id,role)
+        values(${negocio},${cuenta.id},'administrador')
+        on conflict(business_id,user_id) do update set role='administrador',revisar_operaciones=false`;
+      await sql`update campo.businesses set owner_id=${cuenta.id} where id=${negocio}`;
+      await sql`update campo.solicitudes_acceso set estado='aprobada',resuelta_por=${user.id},resuelta_en=now()
+        where negocio=${negocio} and usuario=${cuenta.id} and estado='pendiente'`;
+      await audit(sql, negocio, user.id, 'transferir_titularidad', { previo: titular.owner_id, nuevo: cuenta.id, motivo: reason });
+      return { ok: true };
+    }).catch(conflict);
   }
 
   @Post('businesses/:id/members/bulk-removal')
@@ -352,8 +493,10 @@ class CampoController {
       const [account] = await sql`select id,email from auth.users
         where lower(email)=lower(${email}) and email_confirmed_at is not null`;
       if (!account) throw new NotFoundException('La persona debe crear y confirmar su cuenta primero.');
-      await sql`insert into campo.members (business_id,user_id,role,can_manage_workers)
-        values (${businessId},${account.id},${role},${role === 'administrador' && canManageWorkers})`;
+      await sql`insert into campo.members (business_id,user_id,role,can_manage_workers,revisar_operaciones)
+        values (${businessId},${account.id},${role},${role === 'administrador' && canManageWorkers},${role === 'encargado'})`;
+      await sql`update campo.solicitudes_acceso set estado='aprobada',resuelta_por=${user.id},resuelta_en=now()
+        where negocio=${businessId} and usuario=${account.id} and estado='pendiente' and rol=${role}`;
       await audit(sql, businessId, user.id, 'alta_' + role, { userId: account.id, email: account.email, reason, canManageWorkers });
       return account;
     }).catch(conflict);
@@ -371,7 +514,7 @@ class CampoController {
     return db.begin(async sql => {
       await this.memberAccess(sql, businessId, user.id, 'administrador');
       const [updated] = await sql`update campo.members set can_manage_workers=${canManageWorkers}
-        where business_id=${businessId} and user_id=${target} and role='administrador' returning user_id`;
+        where business_id=${businessId} and user_id=${target} and role='administrador' and user_id<>(select owner_id from campo.businesses where id=${businessId}) returning user_id`;
       if (!updated) throw new NotFoundException('Administrador no encontrado.');
       await audit(sql, businessId, user.id, 'permiso_encargados', { userId: target, canManageWorkers, reason });
       return { ok: true };
@@ -396,8 +539,10 @@ class CampoController {
       const members = await sql`select user_id,role from campo.members
         where business_id=${businessId} and user_id=any(${userIds}::uuid[])`;
       if (members.length !== userIds.length) throw new NotFoundException('Algún empleado ya no pertenece al negocio.');
-      if (role !== 'superadministrador' &&
-        (status !== 'aprobado' || !canManageWorkers || members.some(member => member.role !== 'encargado'))) {
+      const [titular] = await sql`select owner_id from campo.businesses where id=${businessId}`;
+      if (userIds.includes(titular.owner_id)) throw new ConflictException('Transfiere la titularidad antes de dar de baja al Dueño.');
+      if (!['superadministrador','dueno'].includes(role) &&
+        (status !== 'aprobado' || !canManageWorkers || members.some(member => !esOperativo(member.role)))) {
         throw new ForbiddenException('No tienes permiso para dar de baja a todos los empleados seleccionados.');
       }
       const assignments = await sql`delete from campo.assignments where business_id=${businessId}
@@ -414,8 +559,8 @@ class CampoController {
 
   private async memberAccess(sql: Query, businessId: string, userId: string, targetRole: string) {
     const { role, canManageWorkers, status } = await access(sql, businessId, userId, 'exclusive');
-    if (role === 'superadministrador') return;
-    if (targetRole !== 'encargado' || !canManageWorkers || status !== 'aprobado') {
+    if (role === 'superadministrador' || (role === 'dueno' && status === 'aprobado')) return;
+    if (esOperativo(role) || !esOperativo(targetRole) || !canManageWorkers || status !== 'aprobado') {
       throw new ForbiddenException('No tienes permiso para gestionar esa cuenta en este negocio.');
     }
   }
@@ -451,8 +596,8 @@ class CampoController {
       await verificarPlacas(sql, businessId, datos.placas, tripId);
       const [updated] = await sql`update campo.trips set apertura=${sql.json(datos)},
         acuerdos=${sql.json(acuerdosDeApertura(datos))}
-        where business_id=${businessId} and id=${tripId} and reference=${datos.reference}
-          and customer=${datos.customer} and acuerdos is null and cerrado_en is null and reasignado_en is null returning id`;
+        where business_id=${businessId} and id=${tripId} and reference=${datos.reference ?? null}
+          and customer=${datos.customer} and acuerdos is null and cerrado_en is null and reasignado_en is null and cancelado_en is null returning id`;
       if (!updated) throw new ConflictException('El viaje no está disponible para completar la apertura.');
       await audit(sql, businessId, user.id, 'apertura_viaje', { tripId });
       return updated;
@@ -471,7 +616,7 @@ class CampoController {
     return db.begin(async sql => {
       const { role } = await access(sql, businessId, user.id, false, true);
       const actual = await this.verifyTrip(sql, businessId, tripId, user.id, role);
-      if (actual.cerrado_en || actual.reasignado_en || vehiculo.safeParse(actual.apertura).success) {
+      if (actual.cerrado_en || actual.reasignado_en || actual.cancelado_en || vehiculo.safeParse(actual.apertura).success) {
         throw new ConflictException('El viaje está cerrado o ya tiene un vehículo asignado.');
       }
       await verificarPlacas(sql, businessId, datos.placas, tripId);
@@ -489,8 +634,8 @@ class CampoController {
     const businessId = parse(uuid, id);
     const datos = parse(apertura, body);
     return db.begin(async sql => {
-      const { role } = await access(sql, businessId, user.id);
-      if (role !== 'encargado') throw new ForbiddenException('Solo los encargados pueden solicitar viajes.');
+      const { role, permisos } = await access(sql, businessId, user.id);
+      if (!esOperativo(role) || !permisos.solicitarViajes) throw new ForbiddenException('Solo los encargados pueden solicitar viajes.');
       await verificarPlacas(sql, businessId, datos.placas);
       const [request] = await sql`insert into campo.trip_requests (business_id,requester_id,datos)
         values (${businessId},${user.id},${sql.json(datos)}) returning id,status`;
@@ -509,8 +654,8 @@ class CampoController {
     const requestId = parse(uuid, request);
     const datos = parse(apertura, body);
     return db.begin(async sql => {
-      const { role } = await access(sql, businessId, user.id);
-      if (role !== 'encargado') throw new ForbiddenException('Solo el encargado puede reenviar su solicitud.');
+      const { role, permisos } = await access(sql, businessId, user.id);
+      if (!esOperativo(role) || !permisos.solicitarViajes) throw new ForbiddenException('Solo el encargado puede reenviar su solicitud.');
       await verificarPlacas(sql, businessId, datos.placas);
       const [updated] = await sql`update campo.trip_requests set datos=${sql.json(datos)},status='pendiente',reason=null,version=version+1
         where id=${requestId} and business_id=${businessId} and requester_id=${user.id}
@@ -548,7 +693,7 @@ class CampoController {
         return { status };
       }
       const [worker] = await sql`select user_id from campo.members where business_id=${businessId}
-        and user_id=${current.requester_id} and role='encargado'`;
+        and user_id=${current.requester_id} and role in ('encargado','estibador')`;
       if (!worker) throw new ConflictException('La cuenta solicitante ya no está activa como encargado.');
       const trip = await crearViaje(sql, businessId, parse(apertura, datos));
       await sql`insert into campo.assignments (business_id,trip_id,user_id)
@@ -570,14 +715,23 @@ class CampoController {
     const { userId, reason } = parse(reassignmentInput, body);
     return db.begin(async sql => {
       await access(sql, negocio, user.id, true, true);
-      const [original] = await sql`select apertura,acuerdos,reference,customer,cerrado_en from campo.trips
+      const [original] = await sql`select apertura,acuerdos,reference,customer,cerrado_en,cancelado_en from campo.trips
         where business_id=${negocio} and id=${viaje} for update`;
       if (!original) throw new NotFoundException('Viaje no encontrado.');
       const [existente] = await sql`select id,status from campo.trip_requests where source_trip_id=${viaje}`;
       if (existente) return existente;
+      if (original.cancelado_en) throw new ConflictException('El viaje está cancelado.');
       if (original.cerrado_en) throw new ConflictException('El viaje ya está cerrado.');
+      const [bloqueos] = await sql`select
+        exists(select 1 from campo.remisiones_entrega where viaje=${viaje}) remision,
+        exists(select 1 from campo.lineas_cobro where viaje=${viaje}) cobro,
+        exists(select 1 from campo.abonos_chofer where viaje=${viaje}) abono`;
+      if (bloqueos.remision || bloqueos.cobro || bloqueos.abono) {
+        const causa = bloqueos.remision ? 'una remisión emitida' : bloqueos.cobro ? 'un documento de cobro' : 'un abono al chofer';
+        throw new ConflictException('El viaje tiene ' + causa + ' y no se puede reasignar.');
+      }
       const [worker] = await sql`select user_id from campo.members where business_id=${negocio}
-        and user_id=${userId} and role='encargado'`;
+        and user_id=${userId} and role in ('encargado','estibador')`;
       if (!worker) throw new NotFoundException('Selecciona un encargado activo del negocio.');
       const { accion, ...acuerdos } = original.acuerdos ?? {};
       const datos = { ...acuerdos, ...original.apertura, customer: original.customer, reference: '' };
@@ -599,14 +753,14 @@ class CampoController {
       const { role } = await access(sql, negocio, user.id);
       const [source] = await sql`select t.id,t.reference from campo.trip_requests r
         join campo.trips t on t.business_id=r.business_id and t.id=r.source_trip_id
-        where r.id=${requestId} and r.business_id=${negocio} and (${role !== 'encargado'} or r.requester_id=${user.id})`;
+        where r.id=${requestId} and r.business_id=${negocio} and (${!esOperativo(role)} or r.requester_id=${user.id})`;
       if (!source) throw new NotFoundException('El viaje de origen no está disponible.');
       const data = await expediente(sql, source.id, false);
       return { reference: source.reference,
         compras: data.compras.map(({ folio, finca, kg }) => ({ folio, finca, kg })),
         ticket: data.ticketFabrica, entrega: data.entrega,
-        gastos: role === 'encargado' ? gastosVisibles(data.gastos) : data.gastos,
-        ...(role !== 'encargado' && { abonos: data.abonos }),
+        gastos: esOperativo(role) ? gastosVisibles(data.gastos) : data.gastos,
+        ...(!esOperativo(role) && { abonos: data.abonos }),
       };
     });
   }
@@ -618,23 +772,185 @@ class CampoController {
     const negocio = parse(uuid, id);
     const viaje = parse(uuid, trip);
     return db.begin(async sql => {
-      const { role } = await access(sql, negocio, user.id);
+      const { role, permisos } = await access(sql, negocio, user.id);
       const actual = await this.verifyTrip(sql, negocio, viaje, user.id, role);
       if (!actual.acuerdos) throw new ConflictException('Completa los datos de apertura del viaje.');
       const result = await expediente(sql, viaje);
       const [asignado] = await sql`select u.email from campo.assignments a
         join auth.users u on u.id=a.user_id where a.trip_id=${viaje}
         order by u.email, a.user_id limit 1`;
-      const beneficiario = role === 'encargado' ? user.email ?? '' : asignado?.email ?? '';
-      return role === 'encargado' ? {
+      const beneficiario = esOperativo(role) ? user.email ?? '' : asignado?.email ?? '';
+      return esOperativo(role) ? {
         beneficiario,
+        permisos,
         sugerencias: result.sugerencias,
-        gastos: gastosVisibles(result.gastos),
+        gastos: permisos.revisarOperaciones ? result.gastos : gastosVisibles(result.gastos),
         resumen: { folio_compra: result.resumen.folio_compra, kg_pendientes: result.resumen.kg_pendientes,
-          kg_comprados: result.resumen.kg_comprados, acuerdos: Boolean(result.resumen.acuerdos), cerrado_en: result.resumen.cerrado_en, reasignado_en: result.resumen.reasignado_en },
-        compras: result.compras.map(({ id, folio, finca, kg }) => ({ id, folio, finca, kg })),
+          kg_comprados: result.resumen.kg_comprados, acuerdos: Boolean(result.resumen.acuerdos), cerrado_en: result.resumen.cerrado_en, reasignado_en: result.resumen.reasignado_en, cancelado_en: result.resumen.cancelado_en },
+        compras: result.compras.map(({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, tarifa }) =>
+          ({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version,
+            precio_pendiente: tarifa == null })),
       } : { ...result, beneficiario };
     });
+  }
+
+  @Get('businesses/:id/avisos-gastos')
+  async avisosGastos(@Headers('authorization') header: string, @Param('id') id: string) {
+    const user = await actor(header);
+    const negocio = parse(uuid,id);
+    return db.begin(async sql => {
+      const { role } = await access(sql, negocio, user.id);
+      if (!esOperativo(role)) return [];
+      return sql`select r.ticket,r.datos,r.creado_en from campo.avisos_gastos_compra a
+        join campo.reportes_gastos_compra r on r.ticket=a.ticket
+        join campo.compras c on c.id=r.ticket
+        join campo.trips t on t.id=c.viaje
+        join campo.assignments asignacion on asignacion.trip_id=t.id and asignacion.user_id=a.destinatario
+        where a.destinatario=${user.id} and t.business_id=${negocio}
+        order by r.creado_en desc limit 100`;
+    });
+  }
+
+  @Get('businesses/:id/facturacion')
+  async fichasFacturacion(@Headers('authorization') header: string, @Param('id') id: string) {
+    const user = await actor(header);
+    const negocio = parse(uuid, id);
+    return db.begin(async sql => {
+      await access(sql, negocio, user.id, true);
+      return sql`select id,tipo,datos,activa,predeterminada from campo.fichas_facturacion
+        where negocio=${negocio} order by tipo,predeterminada desc,datos->>'alias'`;
+    });
+  }
+
+  @Post('businesses/:id/facturacion')
+  async guardarFicha(@Headers('authorization') header: string, @Param('id') id: string, @Body() body: unknown) {
+    const user = await actor(header);
+    const negocio = parse(uuid, id);
+    const datos = parse(fichaFacturacion.safeExtend({ id: uuid.optional() }), body);
+    return db.begin(async sql => {
+      await access(sql, negocio, user.id, true, true);
+      if (datos.predeterminada) await sql`update campo.fichas_facturacion set predeterminada=false where negocio=${negocio} and predeterminada`;
+      const [ficha] = datos.id
+        ? await sql`update campo.fichas_facturacion set datos=${sql.json(datos.datos)},activa=${datos.activa},predeterminada=${datos.predeterminada}
+            where negocio=${negocio} and id=${datos.id} and tipo=${datos.tipo} returning id`
+        : await sql`insert into campo.fichas_facturacion(negocio,tipo,datos,activa,predeterminada)
+            values(${negocio},${datos.tipo},${sql.json(datos.datos)},${datos.activa},${datos.predeterminada}) returning id`;
+      if (!ficha) throw new NotFoundException('Ficha de facturación no encontrada.');
+      await audit(sql, negocio, user.id, 'guardarFichaFacturacion', { ficha: ficha.id, tipo: datos.tipo });
+      return ficha;
+    }).catch(conflict);
+  }
+
+  @Get('businesses/:id/trips/:tripId/remision')
+  async consultarRemision(@Headers('authorization') header: string, @Param('id') id: string, @Param('tripId') tripId: string) {
+    const user = await actor(header);
+    const negocio = parse(uuid, id);
+    const viaje = parse(uuid, tripId);
+    return db.begin(async sql => {
+      const { role } = await access(sql, negocio, user.id, true);
+      await this.verifyTrip(sql, negocio, viaje, user.id, role);
+      const [borrador] = await sql`select datos from campo.borradores_remision where viaje=${viaje}`;
+      const [emitida] = await sql`select folio,pdf is not null tiene_pdf,datos_salida->'fiscal' fiscal
+        from campo.remisiones_entrega where viaje=${viaje}`;
+      const historial = await sql`select folio,reemplazo,motivo,pdf is not null tiene_pdf from campo.remisiones_entrega_historial
+        where viaje=${viaje} order by fecha desc`;
+      const cargas = await sql`select variedad,sum(kg)::text kg from campo.compras
+        where viaje=${viaje} and cancelada_en is null and peso_confirmado_en is not null group by variedad order by variedad`;
+      return { borrador: borrador?.datos ?? null, emitida: emitida ?? null, historial, cargas };
+    });
+  }
+
+  @Post('businesses/:id/trips/:tripId/remision')
+  async prepararRemision(@Headers('authorization') header: string, @Param('id') id: string,
+    @Param('tripId') tripId: string, @Body() body: unknown) {
+    const user = await actor(header);
+    const negocio = parse(uuid, id);
+    const viaje = parse(uuid, tripId);
+    const entrada = parse(z.object({
+      accion: z.enum(['guardar','vistaPrevia','emitir','reemplazar']),
+      nota: borradorRemision, folioAnterior: z.string().optional(), motivo: reasonInput.optional(),
+    }), body);
+    const resultado = await db.begin(async sql => {
+      const { role } = await access(sql, negocio, user.id, true);
+      await this.verifyTrip(sql, negocio, viaje, user.id, role);
+      const [viajeActual] = await sql`select acuerdos,cerrado_en,reasignado_en,cancelado_en
+        from campo.trips where id=${viaje} for update`;
+      const [actual] = await sql`select folio,fecha::text,kg::text,datos_salida,pdf from campo.remisiones_entrega where viaje=${viaje}`;
+      const { accion, nota, folioAnterior, motivo } = entrada;
+      if (accion === 'emitir' && actual?.pdf) return { folio: actual.folio };
+      if (viajeActual.cancelado_en || viajeActual.reasignado_en || !viajeActual.acuerdos) {
+        throw new ConflictException('El viaje requiere acuerdos vigentes para preparar la remisión.');
+      }
+      if (accion === 'reemplazar') {
+        if (!actual?.datos_salida?.fiscal || actual.folio !== folioAnterior || !motivo) {
+          throw new ConflictException('Recarga la remisión vigente e indica el motivo del reemplazo.');
+        }
+      } else if (actual && !(accion === 'vistaPrevia' && actual.datos_salida?.fiscal && actual.folio === folioAnterior)) {
+        throw new ConflictException('La remisión ya fue emitida. Usa el flujo de reemplazo.');
+      } else if (!actual && viajeActual.cerrado_en) {
+        throw new ConflictException('El viaje está cerrado.');
+      }
+      const fichas = await sql`select id,tipo from campo.fichas_facturacion where negocio=${negocio} and activa
+        and (id=${nota.emisorId} or id=${nota.clienteId ?? null})`;
+      if (!fichas.some(ficha => ficha.id === nota.emisorId && ficha.tipo === 'emisor') ||
+        (nota.clienteId && !fichas.some(ficha => ficha.id === nota.clienteId && ficha.tipo === 'cliente'))) {
+        throw new BadRequestException('Selecciona fichas activas de este negocio.');
+      }
+      parse(fichaFacturacion, { tipo:'emisor',datos:nota.emisor,activa:true,predeterminada:false });
+      if (accion === 'guardar') {
+        await sql`insert into campo.borradores_remision(viaje,datos) values(${viaje},${sql.json(nota)})
+          on conflict (viaje) do update set datos=excluded.datos`;
+        return { guardado: true };
+      }
+      if (actual && Number(nota.tarifa) !== Number(actual.datos_salida.tarifa)) {
+        throw new BadRequestException('El reemplazo conserva el precio y los kilos de la remisión emitida.');
+      }
+      const carga = actual ? { confirmado:true, kg:actual.kg, importe:actual.datos_salida.importe,
+        variedades:actual.datos_salida.variedades, precio:actual.datos_salida.precio } : await cargaRemision(sql, viaje, nota.tarifa);
+      if (!carga.confirmado) throw new BadRequestException('Confirma el peso de todos los tickets de origen.');
+      let folio = 'VISTA PREVIA';
+      if (accion !== 'vistaPrevia') {
+        const [contador] = await sql`insert into campo.consecutivos_remision_entrega(negocio,ultimo) values(${negocio},1)
+          on conflict (negocio) do update set ultimo=campo.consecutivos_remision_entrega.ultimo+1 returning ultimo::text`;
+        folio = 'F-' + contador.ultimo;
+      }
+      const pdf = await pdfRemision({ ...nota, folio, partidas:carga.variedades, total:carga.importe, precio:carga.precio });
+      if (accion === 'vistaPrevia') return { pdf };
+      const salida = { cliente:nota.cliente.razon, producto:nota.concepto, tarifa:nota.tarifa, importe:carga.importe,
+        variedades:carga.variedades, placas:nota.placas, chofer:nota.conductor, precio:carga.precio, fiscal:nota };
+      if (actual && motivo) {
+        await sql`insert into campo.remisiones_entrega_historial(viaje,folio,reemplazo,motivo,actor,documento,pdf)
+          values(${viaje},${actual.folio},${folio},${motivo},${user.id},
+          ${sql.json({ fecha:actual.fecha, kg:actual.kg, datos_salida:actual.datos_salida })},${actual.pdf})`;
+        await sql`update campo.remisiones_entrega set folio=${folio},fecha=${nota.fecha},datos_salida=${sql.json(salida)},pdf=${pdf}
+          where viaje=${viaje}`;
+      } else {
+        await sql`insert into campo.remisiones_entrega(viaje,negocio,folio,fecha,kg,datos_salida,pdf)
+          values(${viaje},${negocio},${folio},${nota.fecha},${carga.kg},${sql.json(salida)},${pdf})`;
+      }
+      await sql`delete from campo.borradores_remision where viaje=${viaje}`;
+      await audit(sql, negocio, user.id, accion === 'reemplazar' ? 'reemplazarRemision' : 'emitirRemisionFiscal',
+        { viaje, folio, previo: actual?.folio ?? null, motivo: motivo ?? null });
+      return { folio };
+    }).catch(conflict);
+    return resultado.pdf ? new StreamableFile(resultado.pdf, { type:'application/pdf' }) : resultado;
+  }
+
+  @Get('businesses/:id/trips/:tripId/remision/:folio/pdf')
+  async descargarRemision(@Headers('authorization') header: string, @Param('id') id: string,
+    @Param('tripId') tripId: string, @Param('folio') folio: string) {
+    const user = await actor(header);
+    const negocio = parse(uuid,id);
+    const viaje = parse(uuid,tripId);
+    const pdf = await db.begin(async sql => {
+      const { role } = await access(sql, negocio, user.id, true);
+      await this.verifyTrip(sql, negocio, viaje, user.id, role);
+      const [documento] = await sql`select pdf from campo.remisiones_entrega where viaje=${viaje} and folio=${folio}
+        union all select pdf from campo.remisiones_entrega_historial where viaje=${viaje} and folio=${folio}`;
+      if (!documento?.pdf) throw new NotFoundException('PDF de la remisión no disponible.');
+      return documento.pdf as Buffer;
+    });
+    return new StreamableFile(pdf,{ type:'application/pdf' });
   }
 
   @Post('businesses/:id/trips/:tripId/operation')
@@ -647,9 +963,22 @@ class CampoController {
     const viaje = parse(uuid, trip);
     const datos = parse(operacion, body);
     return db.begin(async sql => {
-      const { role } = await access(sql, negocio, user.id, !['gasto', 'gastos'].includes(datos.accion));
+      const { role, permisos } = await access(sql, negocio, user.id);
+      if (esOperativo(role)) {
+        const permitido = datos.accion === 'compra' ? permisos.capturarTickets
+          : datos.accion === 'confirmarCompra' || datos.accion === 'aprobarPrecioCompra' || datos.accion === 'resolverGasto' ? permisos.revisarOperaciones
+          : ['gasto','gastos'].includes(datos.accion) ? permisos.capturarGastos
+          : ['cancelarCompra','cancelarViaje'].includes(datos.accion);
+        if (!permitido) throw new ForbiddenException('No tienes permiso para realizar esta operación.');
+        if (datos.accion === 'compra' && (datos.tarifa != null || Number(datos.reserva ?? 0) !== 0)) {
+          throw new ForbiddenException('La captura del ticket se guarda para revisión del precio.');
+        }
+      }
       const actual = await this.verifyTrip(sql, negocio, viaje, user.id, role);
-      if (!actual.acuerdos) throw new ConflictException('Completa los datos de apertura del viaje.');
+      if (esOperativo(role) && actual.cerrado_en && datos.accion === 'resolverGasto') {
+        throw new ForbiddenException('La revisión posterior al cierre corresponde a Administración.');
+      }
+      if (!actual.acuerdos && datos.accion !== 'cancelarViaje') throw new ConflictException('Completa los datos de apertura del viaje.');
       const cambios = await registrarOperacion(sql, viaje, negocio, datos, role);
       if (cambios && 'existente' in cambios) return { ok: true, ...cambios };
       await audit(sql, negocio, user.id, datos.accion, {
@@ -660,8 +989,8 @@ class CampoController {
   }
 
   private async verifyTrip(sql: Query, negocio: string, viaje: string, userId: string, role: string) {
-    const [row] = await sql`select t.apertura,t.acuerdos,t.cerrado_en,t.reasignado_en from campo.trips t where t.business_id=${negocio} and t.id=${viaje}
-      and (${role !== 'encargado'} or exists(select 1 from campo.assignments a
+    const [row] = await sql`select t.apertura,t.acuerdos,t.cerrado_en,t.reasignado_en,t.cancelado_en from campo.trips t where t.business_id=${negocio} and t.id=${viaje}
+      and (${!esOperativo(role)} or exists(select 1 from campo.assignments a
       where a.trip_id=t.id and a.user_id=${userId}))`;
     if (!row) throw new NotFoundException('Viaje no encontrado.');
     return row;
@@ -679,8 +1008,8 @@ class CampoController {
       await access(sql, businessId, user.id, true);
       const [created] = await sql`insert into campo.assignments (business_id,trip_id,user_id)
         select t.business_id,t.id,m.user_id from campo.trips t
-        join campo.members m on m.business_id=t.business_id and m.user_id=${userId} and m.role='encargado'
-        where t.business_id=${businessId} and t.id=${tripId} and t.reasignado_en is null returning user_id`;
+        join campo.members m on m.business_id=t.business_id and m.user_id=${userId} and m.role in ('encargado','estibador')
+        where t.business_id=${businessId} and t.id=${tripId} and t.reasignado_en is null and t.cancelado_en is null returning user_id`;
       if (!created) throw new NotFoundException('El viaje y el encargado deben pertenecer al negocio.');
       await audit(sql, businessId, user.id, 'asignacion_viaje', { tripId,userId });
       return { ok: true };

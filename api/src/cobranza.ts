@@ -30,7 +30,7 @@ export async function estadoCobranza(sql: Sql, negocio: string) {
     left join campo.saldos_linea_cobro p on p.viaje=t.id and p.concepto='producto'
     left join campo.saldos_linea_cobro l on l.viaje=t.id and l.concepto='flete'
     where t.business_id=${negocio}
-      and ((t.reasignado_en is null and r.kg_correo=f.kg) or p.documento is not null or l.documento is not null)
+      and ((t.reasignado_en is null and r.kg_correo=f.kg and f.confirmado_en is not null and (r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en)) or p.documento is not null or l.documento is not null)
     order by t.created_at,t.id`;
   const documentos = await sql`
     select d.*,coalesce((select jsonb_agg(to_jsonb(l) || jsonb_build_object(
@@ -56,7 +56,8 @@ export async function registrarCobro(sql: Sql, negocio: string, datos: z.infer<t
     const viajes = await sql`
       select t.id,t.customer,r.venta producto,round(f.kg*(t.acuerdos->>'fleteCliente')::numeric/1000,2) flete
       from campo.trips t join campo.recepciones r on r.viaje=t.id
-      join campo.tickets_fabrica f on f.viaje=t.id and f.kg=r.kg_correo
+      join campo.tickets_fabrica f on f.viaje=t.id and f.kg=r.kg_correo and f.confirmado_en is not null
+        and (r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en)
       where t.business_id=${negocio} and t.reasignado_en is null and t.id=any(${ids}::uuid[])`;
     if (viajes.length !== ids.length || new Set(viajes.map(v => v.customer)).size !== 1) {
       throw new BadRequestException('Selecciona viajes del mismo cliente con recepción confirmada.');

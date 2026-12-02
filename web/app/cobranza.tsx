@@ -1,5 +1,7 @@
 'use client';
 
+import { fechaLocal } from './fecha-local';
+
 import { useEffect, useState, type FormEvent } from 'react';
 
 type Viaje = { id: string; reference: string; customer: string; producto: string; flete: string | null;
@@ -50,7 +52,7 @@ function descargarRemision(documento: Documento) {
 function DatosMovimiento({ referencia = 'Referencia' }: { referencia?: string }) {
   return <>
     <label>{referencia}<input name="referencia" required maxLength={200} /></label>
-    <label>Fecha<input type="date" name="fecha" required /></label>
+    <label>Fecha<input type="date" name="fecha" defaultValue={fechaLocal()} required /></label>
   </>;
 }
 
@@ -142,7 +144,7 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro }: {
               {clientes.map(cliente => <option key={cliente}>{cliente}</option>)}
             </select></label>
             <DatosMovimiento referencia={concepto === 'producto' ? 'UUID de la factura' : 'Folio de la remisión de flete'} />
-            <label>{concepto === 'producto' ? 'Fecha de envío' : 'Fecha de solicitud'}<input type="date" name="fechaEnvio" required /></label>
+            <label>{concepto === 'producto' ? 'Fecha de envío' : 'Fecha de solicitud'}<input type="date" name="fechaEnvio" defaultValue={fechaLocal()} required /></label>
             <fieldset className="ancho-completo" key={concepto + ':' + clienteViajes}>
               <legend>Viajes disponibles</legend>
               {elegibles.length === 0 && <p>Selecciona un cliente con viajes disponibles para este concepto.</p>}

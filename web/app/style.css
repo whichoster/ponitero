@@ -54,3 +54,7 @@ article { padding: .75rem 0; border-top: 1px solid #c6d7cb; }
 .conceptos-adicionales { padding: .75rem; }
 .conceptos-adicionales > .partida-adicional { margin-block: 0 .75rem; }
 .partida-adicional p { margin-block: .5rem; }
+
+.detalle-gasto { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; }
+.detalle-gasto dt { font-weight: 650; }
+.detalle-gasto dd { margin-inline: 0; overflow-wrap: anywhere; }

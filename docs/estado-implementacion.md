@@ -12,7 +12,7 @@
 - **Modificar estimación** precarga la última versión y conserva las anteriores. El expediente reúne las capturas del viaje y aplica los permisos de consulta por rol.
 - Tickets de finca, remisiones agrupadas por productor, remisión de entrega y cotejo del ticket de fábrica con el correo de recepción.
 - **Comprar a productores** agrupa los tickets por productor y muestra el folio base y los kilos comprados y pendientes. Las remisiones de compra usan el consecutivo `C-n` por negocio con un sufijo fijo por productor. Administración puede corregir el ticket de un viaje abierto con motivo e historial. Los gastos vinculados a un peso corregido quedan señalados para revisión. El encargado puede iniciar un gasto desde un ticket de su viaje asignado.
-- La remisión de entrega se habilita con el ticket de fábrica completo. Precarga los datos del viaje y asigna un folio consecutivo `F-n` por negocio al emitir. La migración conserva las remisiones históricas.
+- Administración puede emitir la remisión estimada antes del pesaje en planta con los pesos de origen confirmados, incluso si hay precios de compra pendientes. El expediente muestra su folio `F-n`, variedades, kilos e importe estimado. Conserva las remisiones anteriores como históricas. Para las remisiones estimadas, la captura de báscula valida bruto, tara y descuentos, requiere confirmar el neto y usa ese peso y el precio definitivo para calcular el importe de venta.
 - Captura y aprobación de gastos, abonos al chofer, cierre operativo y cálculo de costo, merma y rentabilidad.
 - En **Capturar gasto**, Administración y encargados asignados pueden registrar varios **Conceptos adicionales** con cantidad y tarifa unitaria. **Canastos** precarga la cantidad del vehículo cuando existe. La API calcula los importes y guarda el lote completo para revisión.
 
@@ -21,6 +21,10 @@
 
 - **Cobranza** registra facturas de piña y remisiones de flete con uno o varios viajes confirmados del mismo cliente. Muestra importes y saldos separados, retenciones documentadas y depósitos pendientes de aplicar. La remisión de flete permite descargar su nota operativa. La vista abre en **Saldos por viaje** y organiza la captura en **Facturas y fletes**, **Depósitos y adelantos** y **Aplicaciones y devoluciones**.
 - Administración registra adelantos con temporada de origen, aplica parcialidades a facturas o al encabezado de una remisión de flete y registra devoluciones con referencia. El expediente muestra los saldos por concepto y el historial conserva las aplicaciones.
+
+- Desde **Empleados**, Administración puede abrir **Comprar a productores**, elegir un viaje del mismo negocio y entrar directamente a su sección de compras. En **Capturar gastos**, puede consultar el gasto original y aprobarlo o devolverlo con motivo si sigue pendiente.
+
+- **Empleados** incluye solicitudes de cuenta por negocio, aprobación con correo confirmado, rechazo con motivo, alta de Estibador, edición de permisos operativos y transferencia de titularidad por el superadministrador. **Agregar ticket de productor o de báscula** abre el formulario de Compras desde la barra del viaje para quienes tienen permiso.
 
 ## Verificación
 
@@ -46,10 +50,37 @@ Con cuentas de demostración en Supabase local se verificó el cálculo de 7 can
 
 Con cuentas de demostración se verificó que Administración y el encargado pueden registrar canastos, escalera y agua en un guardado, con importes de $210, $50 y $30.50. La API rechazó el lote completo si un renglón excedía el límite y bloqueó la consulta o captura desde otro negocio.
 
+En Supabase local se ejecutó por API la parte disponible de QA-00057: emisión concurrente idempotente con un precio de compra pendiente, 18,925 kg estimados, 18,430 kg confirmados en planta, $126,245.50 de venta, $124,667.43 de saldo neto y liquidación al chofer tras el cierre. Se verificó el rechazo de captura de planta para el encargado y el aislamiento frente a otro negocio.
+
+Con una cuenta de demostración administrativa se verificó en navegador el acceso desde **Empleados** al selector, la apertura directa de **Compras**, el regreso al selector y la consulta del desglose de 7 canastos a $30. Por API se verificaron el motivo de devolución, la conservación del importe y del identificador del gasto, el rechazo de una revisión posterior y el aislamiento por negocio.
+
+En Supabase local se verificaron por API el alta sin folio de ticket, la separación entre precio sugerido de compra y estimado de venta, la cancelación de una compra y del viaje por un participante asignado, la reutilización de placas y el aislamiento. El registro de cuenta captura nombre, alias, negocio y rol solicitado. Solicitar Administración conserva el acceso pendiente y no crea una membresía.
+
+En Supabase local se comprobaron la aprobación concurrente con una sola resolución, la restricción de altas administrativas, el rechazo con motivo, el aislamiento entre negocios, la revocación con token vigente, el cambio de Encargado a Estibador y la transferencia con historial privado. Se verificó que el Estibador puede capturar un ticket sin asignar su precio y que el Encargado asignado puede confirmar los kilos y aprobar el precio en acciones separadas. En el navegador se abrió la bandeja de Empleados con un Dueño y se guardó un ticket como Estibador en una vista de 390 px.
+
 ## Pendiente
 
+- Emisión y descarga de PDF, revisión de gastos por lote y ajustes de saldo de la definición revisada.
 - Reportes por negocio y exportación de datos fuera del expediente de viaje.
 - Catálogos generales, evidencias adjuntas y cancelación con traslado de gastos o adelantos.
 - Expediente fiscal, custodia de XML y conciliación contable.
 
 Consulta los criterios de aceptación de cada módulo en el [análisis funcional](analisis-funcional.md).
+
+### Folio de compra único por negocio
+
+La captura y la corrección usan **Folio de compra** con prefijo `C-`. PostgreSQL impide reutilizar el mismo folio dentro del negocio, incluidos otros viajes y tickets cancelados. El folio de la remisión agrupada se identifica por separado.
+
+En Supabase local, una prueba revertida comprobó el prefijo, el rechazo de duplicados en el mismo viaje y entre viajes, la edición del ticket original y el uso del mismo folio en otro negocio. Supabase local tenía cuatro grupos duplicados, todos en viajes de prueba de Piñas del Sur (`QA-A1`, `QA-A2`, `QA-B` y `T-1`). Se conservó el folio de la primera ejecución y se añadió la referencia del viaje al folio de siete copias de prueba en `QA-00057-1796103819567`, `QA-00057-1796103865133` y `PRUEBA-TARIFA-1795826810745`. Se conservaron los identificadores y el gasto asociado al último viaje. La migración se aplicó en Supabase local.
+
+### Datos de facturación y remisión para la empresa
+
+El catálogo fiscal del negocio y los borradores de remisión están disponibles para Administración y el Dueño. El servidor genera el PDF de vista previa, conserva el PDF emitido y archiva el original al reemplazarlo con motivo. Las remisiones históricas se siguen consultando con los datos que conservaron al emitirse.
+
+Se aplicó la migración en Supabase local. Con cuentas de demostración se verificaron dos emisores, cambio de predeterminado, edición del borrador, emisión y reemplazo, conservación del PDF previo tras editar el catálogo y denegación a un Encargado y a otra empresa. El caso Mirinda produjo 18,925 kg y $136,260.00. Se revisó la salida visual del PDF.
+
+### Precarga de formularios y avisos de gastos
+
+La captura rápida de tickets recupera en el mismo navegador el borrador de la cuenta, el negocio y el viaje. Si hay un único productor y finca en el expediente, se proponen esos datos. La variedad puede recuperarse del ticket, del borrador o del contexto del viaje. Los kilos previstos siguen como referencia. Los campos de fecha de los formularios usan el calendario de Ciudad de México cuando falta una fecha guardada.
+
+Al guardar una compra nueva se crea una copia del reporte y un aviso en Inicio para cada Encargado y Estibador asignado. Se aplicó la migración en Supabase local. Con cuentas de demostración se verificaron ambos roles, un total de $210.00 de canastos aprobados con la escalera pendiente, dos solicitudes de guardado simultáneas y la denegación desde otro negocio.

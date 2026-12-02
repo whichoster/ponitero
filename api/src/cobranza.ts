@@ -11,6 +11,9 @@ const concepto = z.enum(['producto', 'flete']);
 export const cobro = z.discriminatedUnion('accion', [
   z.object({ accion: z.literal('documento'), concepto, referencia: texto, fecha: z.iso.date(),
     fechaEnvio: z.iso.date(), lineas: z.array(z.object({ viaje: z.uuid(), retencion: moneda.optional() })).min(1).max(100) }),
+  z.object({ accion:z.literal('ajustar'), documento:z.uuid(),
+    tipo:z.enum(['aclaracion','sustitucion','nota_credito']), fecha:z.iso.date(), motivo:texto, respaldo:z.uuid().optional(),
+    lineas:z.array(z.object({ viaje:z.uuid(), importe:moneda, retencion:moneda })).max(100).default([]) }),
   z.object({ accion: z.literal('fondo'), tipo: z.enum(['deposito','adelanto']), cliente: texto,
     referencia: texto, fecha: z.iso.date(), temporada: texto.optional(), importe: positivo }),
   z.object({ accion: z.literal('aplicar'), fondo: z.uuid(), documento: z.uuid(),
@@ -33,7 +36,10 @@ export async function estadoCobranza(sql: Sql, negocio: string) {
       and ((t.reasignado_en is null and r.kg_correo=f.kg and f.confirmado_en is not null and (r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en)) or p.documento is not null or l.documento is not null)
     order by t.created_at,t.id`;
   const documentos = await sql`
-    select d.*,coalesce((select jsonb_agg(to_jsonb(l) || jsonb_build_object(
+    select d.*,coalesce((select jsonb_agg(jsonb_build_object('id',a.id,'tipo',a.tipo,'referencia',a.referencia,
+      'fecha',a.fecha,'motivo',a.motivo,'datos',a.datos) order by a.registrado_en desc)
+      from campo.ajustes_cobranza a where a.documento=d.id),'[]') ajustes,
+      coalesce((select jsonb_agg(to_jsonb(l) || jsonb_build_object(
       'importe',l.importe::text,'saldo',l.saldo::text,'retencion',l.retencion::text,'aplicado',l.aplicado::text,
       'referencia',t.reference) order by t.created_at,t.id)
       from campo.saldos_linea_cobro l join campo.trips t on t.id=l.viaje where l.documento=d.id),'[]') lineas
@@ -45,7 +51,35 @@ export async function estadoCobranza(sql: Sql, negocio: string) {
 
 // El controlador bloquea el negocio durante toda la mutación para serializar
 // asignaciones, devoluciones y cambios en los viajes usados como origen.
-export async function registrarCobro(sql: Sql, negocio: string, datos: z.infer<typeof cobro>) {
+export async function registrarCobro(sql: Sql, negocio: string, datos: z.infer<typeof cobro>, actor: string) {
+  if (datos.accion === 'ajustar') {
+    const [doc] = await sql`select referencia,fecha::text from campo.documentos_cobro
+      where id=${datos.documento} and negocio=${negocio} and concepto='producto'`;
+    if (!doc) throw new NotFoundException('Factura no encontrada.');
+    if (datos.fecha < doc.fecha) throw new BadRequestException('La fecha del ajuste es anterior a la factura.');
+    const respaldo = datos.respaldo?.toLowerCase();
+    const aclara = datos.tipo === 'aclaracion';
+    if (aclara ? datos.lineas.length > 0 : !respaldo || respaldo === doc.referencia || !datos.lineas.length) {
+      throw new BadRequestException('Indica el UUID de respaldo y los viajes corregidos para modificar el saldo.');
+    }
+    const ids = datos.lineas.map(linea => linea.viaje);
+    if (new Set(ids).size !== ids.length) throw new BadRequestException('Selecciona cada viaje una sola vez.');
+    const anteriores = await sql`select viaje,importe::text,retencion::text from campo.lineas_cobro
+      where documento=${datos.documento} and viaje=any(${ids}::uuid[]) for update`;
+    if (anteriores.length !== ids.length) throw new BadRequestException('Todos los viajes deben pertenecer a esta factura.');
+    for (const linea of datos.lineas) {
+      const [actualizada] = await sql`update campo.lineas_cobro set importe=${linea.importe},retencion=${linea.retencion}
+        where documento=${datos.documento} and viaje=${linea.viaje} and ${linea.importe}::numeric>=0
+          and ${linea.retencion}::numeric<=${linea.importe}::numeric
+          and (${datos.tipo !== 'nota_credito'} or ${linea.importe}::numeric-${linea.retencion}::numeric<=importe-retencion)
+        returning viaje`;
+      if (!actualizada) throw new BadRequestException('Verifica los importes y las retenciones de la corrección.');
+    }
+    const [ajuste] = await sql`insert into campo.ajustes_cobranza(documento,tipo,referencia,fecha,motivo,actor,datos)
+      values(${datos.documento},${datos.tipo},${respaldo ?? null},${datos.fecha},${datos.motivo},${actor},
+        ${sql.json({ referenciaOriginal:doc.referencia, anteriores, vigentes:datos.lineas })}) returning id`;
+    return ajuste;
+  }
   if (datos.accion === 'documento') {
     const referencia = datos.concepto === 'producto'
       ? z.uuid().safeParse(datos.referencia.toLowerCase()) : { success: true as const, data: datos.referencia };

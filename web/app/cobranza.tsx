@@ -8,7 +8,7 @@ type Viaje = { id: string; reference: string; customer: string; producto: string
   factura: string | null; remision: string | null; saldo_producto: string | null; saldo_flete: string | null };
 type Linea = { viaje: string; referencia: string; saldo: string; importe: string; retencion: string };
 type Documento = { id: string; concepto: 'producto' | 'flete'; referencia: string; cliente: string;
-  saldo: string; total: string; fecha: string; fecha_envio: string; adelanto_agrupado: string; lineas: Linea[] };
+  saldo: string; total: string; fecha: string; fecha_envio: string; adelanto_agrupado: string; lineas: Linea[]; ajustes?: { id:string; tipo:string; fecha:string; referencia?:string; motivo:string }[] };
 type Fondo = { id: string; tipo: 'deposito' | 'adelanto'; cliente: string; referencia: string;
   saldo: string; importe: string; temporada: string | null };
 type Movimiento = { id: string; fondo: string; documento: string | null; viaje: string | null;
@@ -26,6 +26,40 @@ const moneda = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MX
 const pesos = (valor: string | null) => moneda.format(Number(valor ?? 0));
 const documentoNombre = (doc: Documento) => (doc.concepto === 'producto' ? 'Factura ' : 'Remisión de flete ') + doc.referencia;
 const fecha = (valor: string) => valor.slice(0, 10);
+
+const saldoMostrado = (saldo: string | null) => Number(saldo) < 0
+  ? 'A favor del cliente ' + pesos(String(-Number(saldo))) : 'Saldo ' + pesos(saldo);
+
+function AjustarFactura({ doc,ocupado,guardar }: {
+  doc:Documento; ocupado:boolean; guardar:(event:FormEvent<HTMLFormElement>, preparar:(datos:FormData)=>object)=>Promise<void>;
+}) {
+  const [tipo,setTipo] = useState('aclaracion');
+  return <details><summary>Aclarar o corregir factura</summary>
+    <form className="captura" onSubmit={event => void guardar(event,datos=>({
+      accion:'ajustar',documento:doc.id,tipo,fecha:datos.get('fecha'),motivo:datos.get('motivo'),
+      ...(tipo !== 'aclaracion' && { respaldo:datos.get('respaldo'),
+        lineas:doc.lineas.map(linea=>({ viaje:linea.viaje,importe:datos.get('importe-'+linea.viaje),
+          retencion:datos.get('retencion-'+linea.viaje) })) }),
+    }))}>
+      <label>Tipo<select value={tipo} onChange={event => setTipo(event.target.value)}>
+        <option value="aclaracion">Aclaración</option>
+        <option value="sustitucion">CFDI de reemplazo</option>
+        <option value="nota_credito">Nota de crédito</option>
+      </select></label>
+      <label>Fecha<input name="fecha" type="date" defaultValue={fechaLocal()} required /></label>
+      <label>Motivo<input name="motivo" maxLength={200} required /></label>
+      {tipo !== 'aclaracion' && <>
+        <label>UUID del documento de respaldo<input name="respaldo" maxLength={36} required /></label>
+        {doc.lineas.map(linea => <fieldset className="captura" key={linea.viaje}>
+          <legend>{linea.referencia}</legend>
+          <label>Importe vigente (MXN)<input key={linea.importe} name={'importe-'+linea.viaje} inputMode="decimal" defaultValue={linea.importe} required /></label>
+          <label>Retención vigente (MXN)<input key={linea.retencion} name={'retencion-'+linea.viaje} inputMode="decimal" defaultValue={linea.retencion} required /></label>
+        </fieldset>)}
+      </>}
+      <button disabled={ocupado}>Guardar corrección</button>
+    </form>
+  </details>;
+}
 
 function descargarRemision(documento: Documento) {
   const contenido = [
@@ -160,16 +194,21 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro }: {
         </details>
 
         {estado.documentos.map(doc => <details key={doc.id}>
-          <summary>{documentoNombre(doc)} · {doc.cliente} · Saldo {pesos(doc.saldo)}</summary>
+          <summary>{documentoNombre(doc)} · {doc.cliente} · {saldoMostrado(doc.saldo)}</summary>
           <p>Importe {pesos(doc.total)} · Fecha {fecha(doc.fecha)} · Envío o solicitud {fecha(doc.fecha_envio)}</p>
           {Number(doc.adelanto_agrupado) > 0 && <p>Adelanto aplicado al total de la remisión {pesos(doc.adelanto_agrupado)}</p>}
           {doc.concepto === 'flete' && <button type="button" onClick={() => descargarRemision(doc)}>
             Descargar nota de remisión
           </button>}
           <ul>{doc.lineas.map(linea => <li key={linea.viaje}>
-            {linea.referencia} · {pesos(linea.importe)} · Saldo por viaje {pesos(linea.saldo)}
+            {linea.referencia} · {pesos(linea.importe)} · {saldoMostrado(linea.saldo)}
             {Number(linea.retencion) > 0 && <> · Retención {pesos(linea.retencion)}</>}
           </li>)}</ul>
+          {doc.concepto === 'producto' && <AjustarFactura doc={doc} ocupado={ocupado} guardar={guardar} />}
+          {!!doc.ajustes?.length && <details><summary>Historial de correcciones</summary>
+            <ul>{doc.ajustes.map(ajuste => <li key={ajuste.id}>{ajuste.fecha} · {ajuste.tipo.replaceAll('_',' ')}
+              {ajuste.referencia && ' · '+ajuste.referencia} · {ajuste.motivo}</li>)}</ul>
+          </details>}
         </details>)}
       </section>
       <section id="cobranza-ingresos" hidden={seccion !== 'ingresos'} aria-labelledby="titulo-ingresos">

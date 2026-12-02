@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { confirmarSalida } from './apertura';
 import { Volver } from './volver';
 
-type Empleado = { user_id: string; email: string; role: string; rol_efectivo: string; can_manage_workers: boolean;
+type Empleado = { user_id: string; email: string; nombre: string | null; alias: string | null; negocio: string; rol_solicitado: string | null; role: string; rol_efectivo: string; can_manage_workers: boolean;
   can_edit: boolean; can_remove: boolean; solicitar_viajes: boolean; capturar_tickets: boolean;
   capturar_gastos: boolean; revisar_operaciones: boolean };
 type Pagina = { members: Empleado[]; total: number; page: number; superAdmin: boolean; canAdd: boolean; canAddAdmin: boolean };
@@ -97,12 +97,14 @@ export function Empleados({ nombre, consultar, volver, abrirCompras }: {
       } else if (modal.tipo === 'alta') {
         await consultar('', 'POST', { email: datos.get('email'), role: rol, canManageWorkers: datos.has('permiso'), reason });
       } else if (modal.tipo === 'editar') {
-        if (modal.empleado.role === 'administrador') {
+        if (!pagina?.superAdmin && modal.empleado.role === 'administrador') {
           await consultar('/' + modal.empleado.user_id, 'PATCH', { canManageWorkers: datos.has('permiso'), reason });
         } else {
           const resultado = await consultar<{ porRevisar: { reference: string }[] }>('/' + modal.empleado.user_id + '/operativo', 'PATCH', {
-            role: rol, reason, solicitarViajes: datos.has('solicitarViajes'), capturarTickets: datos.has('capturarTickets'),
-            capturarGastos: datos.has('capturarGastos'), revisarOperaciones: rol === 'encargado' && datos.has('revisarOperaciones'),
+            role: rol, reason, canManageWorkers: datos.has('permiso'),
+            solicitarViajes: rol === 'administrador' ? modal.empleado.solicitar_viajes : datos.has('solicitarViajes'),
+            capturarTickets: rol === 'administrador' ? modal.empleado.capturar_tickets : datos.has('capturarTickets'),
+            capturarGastos: rol === 'administrador' ? modal.empleado.capturar_gastos : datos.has('capturarGastos'), revisarOperaciones: rol === 'encargado' && datos.has('revisarOperaciones'),
           });
           if (resultado.porRevisar.length) setAviso('Revisa la supervisión de los viajes: ' +
             resultado.porRevisar.map(viaje => viaje.reference).join(', '));
@@ -175,12 +177,15 @@ export function Empleados({ nombre, consultar, volver, abrirCompras }: {
         <thead><tr>
           {pagina.canAdd && <th scope="col"><input type="checkbox" aria-label="Seleccionar empleados de esta página"
             checked={todos} disabled={busy || !elegibles.length} onChange={event => marcar(elegibles, event.target.checked)} /></th>}
-          <th scope="col">Correo</th><th scope="col">Rol</th><th scope="col">Gestiona encargados</th><th scope="col">Acciones</th>
+          <th scope="col">Nombre completo</th><th scope="col">Alias</th><th scope="col">Correo</th>
+          <th scope="col">Negocio</th><th scope="col">Rol solicitado</th><th scope="col">Rol vigente</th><th scope="col">Gestiona encargados</th><th scope="col">Acciones</th>
         </tr></thead>
         <tbody>{pagina.members.map(empleado => <tr key={empleado.user_id}>
           {pagina.canAdd && <td>{empleado.can_remove && <input type="checkbox" aria-label={'Seleccionar ' + empleado.email}
             checked={Boolean(seleccion[empleado.user_id])} disabled={busy} onChange={event => marcar([empleado], event.target.checked)} />}</td>}
-          <td>{empleado.email}</td><td>{empleado.rol_efectivo === 'dueno' ? 'Dueño' : empleado.rol_efectivo}</td>
+          <td>{empleado.nombre ?? 'Sin registro'}</td><td>{empleado.alias ?? 'Sin registro'}</td>
+          <td>{empleado.email}</td><td>{empleado.negocio}</td><td>{empleado.rol_solicitado ?? 'Sin registro'}</td>
+          <td>{empleado.rol_efectivo === 'dueno' ? 'Dueño' : empleado.rol_efectivo}</td>
           <td>{empleado.role === 'administrador' ? empleado.can_manage_workers ? 'Sí' : 'No' : '—'}</td>
           <td><div className="acciones">
             {empleado.can_edit && <button className="secondary" disabled={busy} aria-label={'Editar ' + empleado.email}
@@ -211,13 +216,15 @@ export function Empleados({ nombre, consultar, volver, abrirCompras }: {
           </select></label>
         </>}
         {modal.tipo === 'editar' && <p>{modal.empleado.email} · {modal.empleado.role}</p>}
-        {((modal.tipo === 'editar' && modal.empleado.role === 'administrador') || (modal.tipo === 'alta' && rol === 'administrador')) &&
+        {((modal.tipo === 'editar' && rol === 'administrador') || (modal.tipo === 'alta' && rol === 'administrador')) &&
           <label className="casilla"><input name="permiso" type="checkbox"
             defaultChecked={modal.tipo === 'editar' && modal.empleado.can_manage_workers} /> Puede gestionar personal</label>}
-        {modal.tipo === 'editar' && modal.empleado.role !== 'administrador' && <>
+        {modal.tipo === 'editar' && (pagina?.superAdmin || modal.empleado.role !== 'administrador') && <>
           <label>Rol<select value={rol} onChange={event => setRol(event.target.value)}>
             <option value="encargado">Encargado</option><option value="estibador">Estibador</option>
+            {pagina?.superAdmin && <option value="administrador">Administrador</option>}
           </select></label>
+          {rol !== 'administrador' && <>
           <label className="casilla"><input type="checkbox" name="solicitarViajes"
             defaultChecked={modal.empleado.solicitar_viajes} />Solicitar viajes</label>
           <label className="casilla"><input type="checkbox" name="capturarTickets"
@@ -226,6 +233,7 @@ export function Empleados({ nombre, consultar, volver, abrirCompras }: {
             defaultChecked={modal.empleado.capturar_gastos} />Capturar gastos</label>
           <label className="casilla"><input type="checkbox" name="revisarOperaciones" disabled={rol !== 'encargado'}
             defaultChecked={modal.empleado.revisar_operaciones} />Revisar operaciones</label>
+          </>}
         </>}
         {modal.tipo === 'solicitud' && <>
           <p>{modal.solicitud.email} · {modal.solicitud.rol}</p>

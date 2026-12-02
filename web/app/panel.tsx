@@ -512,7 +512,7 @@ export default function Panel() {
               {viaje === trip.id && <>
                 <Operacion key={apartado + ':' + trip.id} seccionInicial={apartado === 'compras' ? 'compras' : 'resumen'} aperturaViaje={trip.apertura} vehiculo={trip.vehicle}
                   claveBorrador={`ponitero:ticket:${profile.email}:${business.id}:${trip.id}`}
-                  facturacion={{ token, cliente:trip.customer, catalogo:base + '/facturacion', ruta:base + '/trips/' + trip.id + '/remision' }}
+                  facturacion={{ token, compras:base + '/trips/' + trip.id + '/remisiones-compra', cliente:trip.customer, catalogo:base + '/facturacion', ruta:base + '/trips/' + trip.id + '/remision' }}
                   abrirCobranza={() => cambiarApartado('cobranza', trip.id)} cargar={cargarOperacion} registrar={registrarOperacion} administra={details.canManageTrips}
                   encargados={encargados} asignado={trip.assigned.length === 1 ? trip.assigned[0] : ''}
                   reasignar={async datos => {

@@ -4,6 +4,7 @@ import { fechaLocal } from './fecha-local';
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
+import { RemisionesCompra } from './remisiones-compra';
 import { PrepararRemision } from './facturacion';
 import { Volver } from './volver';
 import { confirmarSalida, DatosDelViaje, type DatosApertura } from './apertura';
@@ -323,6 +324,7 @@ function RevisarGasto({ gasto, ticket, enviar, ajuste }: {
       {gasto.cantidad != null && <div><dt>Cantidad y tarifa unitaria</dt>
         <dd>{gasto.cantidad} × {pesos.format(Number(gasto.tarifa_unitaria))}</dd></div>}
       {gasto.motivo && <div><dt>Motivo de la captura</dt><dd>{gasto.motivo}</dd></div>}
+      {gasto.motivo_resolucion && <div><dt>Motivo de resolución</dt><dd>{gasto.motivo_resolucion}</dd></div>}
       <div><dt>Importe registrado</dt><dd>{importeGasto}</dd></div>
     </dl>
     {gasto.requiere_revision_ticket && <p>El peso del ticket cambió desde que se capturó el gasto.</p>}
@@ -346,11 +348,43 @@ function RevisarGasto({ gasto, ticket, enviar, ajuste }: {
   </details>;
 }
 
+function RevisarLote({ gastos,enviar }: { gastos:Fila[]; enviar:(datos:object)=>Promise<boolean> }) {
+  const [ocupado,setOcupado] = useState(false);
+  const [seleccion,setSeleccion] = useState<string[]>([]);
+  const [resultado,setResultado] = useState('aprobado');
+  const elegidos = gastos.filter(gasto => seleccion.includes(gasto.id!));
+  if (!gastos.length) return null;
+  return <details><summary>Revisar varios gastos del viaje</summary>
+    <form className="captura" onSubmit={async event => {
+      event.preventDefault();
+      const motivo = String(new FormData(event.currentTarget).get('motivo') ?? '').trim();
+      setOcupado(true);
+      try {
+        if (await enviar({ accion:'resolverLoteGastos',gastos:elegidos.map(gasto=>gasto.id),estado:resultado,motivo:motivo || undefined })) setSeleccion([]);
+      } finally { setOcupado(false); }
+    }}>
+      <fieldset><legend>Gastos pendientes</legend>
+        {gastos.map(gasto => <label key={gasto.id}>
+          <input type="checkbox" checked={seleccion.includes(gasto.id!)} onChange={event =>
+            setSeleccion(event.target.checked ? [...seleccion,gasto.id!] : seleccion.filter(id => id !== gasto.id))} />
+          {gasto.fecha} · {gasto.concepto} · {gasto.beneficiario} · {pesos.format(Number(gasto.importe))}
+        </label>)}
+      </fieldset>
+      <p>{elegidos.length} seleccionados · {pesos.format(elegidos.reduce((total,gasto)=>total+Number(gasto.importe),0))}</p>
+      <label>Resultado<select value={resultado} onChange={event => setResultado(event.target.value)}>
+        <option value="aprobado">Aprobar</option><option value="devuelto">Devolver</option>
+      </select></label>
+      <label>Motivo<input name="motivo" maxLength={200} required={resultado === 'devuelto'} /></label>
+      <button disabled={ocupado || !elegidos.length}>Confirmar revisión</button>
+    </form>
+  </details>;
+}
+
 export function Operacion({ cargar, registrar, administra, encargados, asignado, reasignar,
   aperturaViaje, vehiculo, abrirCobranza, facturacion, claveBorrador, seccionInicial = 'resumen' }: {
   seccionInicial?: SeccionViaje;
   claveBorrador: string;
-  facturacion: { token: string; cliente: string; catalogo: string; ruta: string };
+  facturacion: { compras: string; token: string; cliente: string; catalogo: string; ruta: string };
   aperturaViaje: DatosApertura | null;
   vehiculo: DatosApertura;
   abrirCobranza: () => void;
@@ -517,6 +551,11 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
             campos={ [['productor','Productor'], ...camposTicket] }>
             {aperturaViaje?.compraSugerida && <p>Precio sugerido de compra {pesos.format(Number(aperturaViaje.compraSugerida))}/t</p>}
           </Formulario>}
+          {administra && !!datos.remisiones?.length && <RemisionesCompra ruta={facturacion.compras} token={facturacion.token}
+            grupos={datos.remisiones.map(grupo => ({ productor:grupo.productor }))}
+            tickets={datos.compras.map(ticket => ({ id:ticket.id,productor:ticket.productor,kg:ticket.kg,
+              peso_confirmado_en:ticket.peso_confirmado_en,tarifa:ticket.tarifa }))}
+            soloLectura={reasignado} />}
           {datos.remisiones?.map(remision => {
             const tickets = datos.compras.filter(ticket => ticket.productor === remision.productor);
             const fincas = [...new Set(tickets.flatMap(ticket => ticket.finca ? [ticket.finca] : []))];
@@ -593,6 +632,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
             beneficiario={datos.beneficiario} campos={camposGasto} canastosViaje={vehiculo.canastos ?? aperturaViaje?.canastos} />}
           {puedeRevisar && <section aria-label="Gastos capturados por participantes">
             <h5>Gastos capturados por participantes</h5>
+            <RevisarLote gastos={(datos.gastos ?? []).filter(gasto => gasto.estado === 'pendiente')} enviar={enviar} />
             {!datos.gastos?.length && <p>Aún no hay gastos capturados para este viaje.</p>}
             {[...(datos.gastos ?? [])].sort((a,b) => Number(b.estado === 'pendiente') - Number(a.estado === 'pendiente'))
               .map(gasto => <RevisarGasto key={gasto.id} gasto={gasto}
@@ -613,7 +653,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
           campos={[fecha, importe, ['referencia','Referencia']]} />}
         {(reasignado || !puedeRevisar) && !!datos.gastos?.length && <details><summary>Gastos registrados</summary>
           <ul>{datos.gastos.map(gasto => <li key={gasto.id}>{gasto.concepto} · {gasto.beneficiario} · {
-            pesos.format(Number(gasto.importe))} · {gasto.estado}{detalleGastoUnitario(gasto)}</li>)}</ul>
+            pesos.format(Number(gasto.importe))} · {gasto.estado}{detalleGastoUnitario(gasto)}{gasto.motivo_resolucion && ' · '+gasto.motivo_resolucion}</li>)}</ul>
         </details>}
         {administra && reasignado && !!datos.abonos?.length && <details><summary>Abonos registrados</summary>
           <ul>{datos.abonos.map(abono => <li key={abono.id}>{abono.referencia} · {

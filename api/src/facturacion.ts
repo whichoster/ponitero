@@ -69,7 +69,10 @@ const kilos = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 3 });
 type Impreso = z.infer<typeof borradorRemision> & { folio: string; total: string; precio: string;
   partidas: { variedad: string; kg: string; importe: string }[] };
 
-export function pdfRemision(nota: Impreso): Promise<Buffer> {
+type ImpresoCompra = { fecha: string; folio: string; total: string; productor: string; viaje: string;
+  tickets: { folio:string; finca:string; variedad:string; kg:string; tarifa:string; importe:string }[] };
+
+export function pdfRemision(nota: Impreso | ImpresoCompra): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const pdf = new PDFDocument({ size:'LETTER', margin:52, info:{ Title:'Remisión ' + nota.folio } });
     const partes: Buffer[] = [];
@@ -84,35 +87,46 @@ export function pdfRemision(nota: Impreso): Promise<Buffer> {
     };
     const domicilio = (ficha: Impreso['cliente']) => [ficha.domicilio,ficha.ciudad,ficha.estado,ficha.cp].filter(Boolean).join(', ');
     const fecha = new Intl.DateTimeFormat('es-MX',{dateStyle:'long',timeZone:'UTC'}).format(new Date(nota.fecha));
-    pdf.font('Helvetica-Bold').fontSize(11).text(nota.lugar + ', ' + fecha,{align:'right'});
-    titulo('DATOS FISCALES DEL CLIENTE');
-    linea('Cliente', nota.cliente.razon);
-    linea('Domicilio', nota.cliente.domicilio);
-    linea('Ciudad', [nota.cliente.ciudad,nota.cliente.estado,nota.cliente.cp].filter(Boolean).join(', '));
-    if (nota.cliente.rfc) linea('RFC', nota.cliente.rfc);
-    pdf.fillColor('#9b2525').font('Helvetica-Bold').text('Folio  ' + nota.folio,{align:'right'});
-    linea('Orden de compra',nota.orden || 'Pendiente');
-    titulo('DATOS FISCALES DEL VENDEDOR');
-    linea('Razón social',nota.emisor.razon);
-    linea('RFC',nota.emisor.rfc);
-    linea('Domicilio fiscal',domicilio(nota.emisor));
-    titulo('PRODUCTO Y TRANSPORTE');
-    linea('Concepto',nota.concepto);
-    linea('Identificador',nota.identificador);
-    linea('Descripción',nota.descripcion);
-    linea('Tipo de vehículo',nota.vehiculo);
-    linea('Placas',nota.placas);
-    linea('Conductor',nota.conductor);
-    if (nota.identificacion) linea('Identificación',nota.identificacion);
-    linea('Origen',nota.origen);
-    linea('Grados Brix',nota.brix);
+    if ('tickets' in nota) {
+      pdf.font('Helvetica-Bold').fontSize(11).text(fecha,{align:'right'});
+      titulo('REMISIÓN DE COMPRA');
+      linea('Productor',nota.productor);
+      linea('Viaje',nota.viaje);
+      pdf.fillColor('#9b2525').font('Helvetica-Bold').text('Folio  ' + nota.folio,{align:'right'});
+    } else {
+      pdf.font('Helvetica-Bold').fontSize(11).text(nota.lugar + ', ' + fecha,{align:'right'});
+      titulo('DATOS FISCALES DEL CLIENTE');
+      linea('Cliente', nota.cliente.razon);
+      linea('Domicilio', nota.cliente.domicilio);
+      linea('Ciudad', [nota.cliente.ciudad,nota.cliente.estado,nota.cliente.cp].filter(Boolean).join(', '));
+      if (nota.cliente.rfc) linea('RFC', nota.cliente.rfc);
+      pdf.fillColor('#9b2525').font('Helvetica-Bold').text('Folio  ' + nota.folio,{align:'right'});
+      linea('Orden de compra',nota.orden || 'Pendiente');
+      titulo('DATOS FISCALES DEL VENDEDOR');
+      linea('Razón social',nota.emisor.razon);
+      linea('RFC',nota.emisor.rfc);
+      linea('Domicilio fiscal',domicilio(nota.emisor));
+      titulo('PRODUCTO Y TRANSPORTE');
+      linea('Concepto',nota.concepto);
+      linea('Identificador',nota.identificador);
+      linea('Descripción',nota.descripcion);
+      linea('Tipo de vehículo',nota.vehiculo);
+      linea('Placas',nota.placas);
+      linea('Conductor',nota.conductor);
+      if (nota.identificacion) linea('Identificación',nota.identificacion);
+      linea('Origen',nota.origen);
+      linea('Grados Brix',nota.brix);
+    }
+    const cabeceras = 'tickets' in nota
+      ? ['Folio de compra · Finca · Variedad','Kilos','Precio por t','Importe']
+      : ['Variedad','Kilos','Precio por kg','Importe'];
     const fila = (valores: string[], cabecera = false) => {
       const anchos = [200,90,105,113];
       pdf.font(cabecera ? 'Helvetica-Bold' : 'Helvetica').fontSize(10);
       const alto = Math.max(...valores.map((v,i)=>pdf.heightOfString(v,{width:anchos[i]-12}))) + 12;
       if (pdf.y + alto > 730) {
         pdf.addPage();
-        if (!cabecera) fila(['Variedad','Kilos','Precio por kg','Importe'],true);
+        if (!cabecera) fila(cabeceras,true);
         pdf.font(cabecera ? 'Helvetica-Bold' : 'Helvetica').fontSize(10);
       }
       const y = pdf.y;
@@ -127,11 +141,16 @@ export function pdfRemision(nota: Impreso): Promise<Buffer> {
       pdf.y = y + alto;
     };
     pdf.moveDown();
-    fila(['Variedad','Kilos','Precio por kg','Importe'],true);
-    const precio = new Intl.NumberFormat('es-MX',{minimumFractionDigits:2,maximumFractionDigits:7}).format(Number(nota.precio));
-    for (const partida of nota.partidas) fila([partida.variedad,kilos.format(Number(partida.kg)),'$'+precio,dinero.format(Number(partida.importe))]);
-    pdf.moveDown();
-    if (nota.anotaciones) linea('Anotaciones',nota.anotaciones);
+    fila(cabeceras,true);
+    const formatoPrecio = new Intl.NumberFormat('es-MX',{minimumFractionDigits:2,maximumFractionDigits:7});
+    if ('tickets' in nota) {
+      for (const ticket of nota.tickets) fila([[ticket.folio,ticket.finca,ticket.variedad].join(' · '),
+        kilos.format(Number(ticket.kg)),'$'+formatoPrecio.format(Number(ticket.tarifa)),dinero.format(Number(ticket.importe))]);
+    } else {
+      const precio = formatoPrecio.format(Number(nota.precio));
+      for (const partida of nota.partidas) fila([partida.variedad,kilos.format(Number(partida.kg)),'$'+precio,dinero.format(Number(partida.importe))]);
+      if (nota.anotaciones) { pdf.moveDown(); linea('Anotaciones',nota.anotaciones); }
+    }
     const [entero,centavos='00'] = nota.total.split('.');
     pdf.moveDown();
     const totalLetra = (apocopar(letras(Number(entero))) || 'cero') +

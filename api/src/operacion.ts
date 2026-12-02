@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type postgres from 'postgres';
 import { z } from 'zod';
 import { generarReporteCompra } from './reportes-compra';
@@ -70,6 +70,8 @@ export const operacion = z.discriminatedUnion('accion', [
   }),
   z.object({ accion: z.literal('resolverGasto'), gasto: z.uuid(), estado: z.enum(['aprobado','devuelto']),
     motivo: texto.optional() }),
+  z.object({ accion: z.literal('resolverLoteGastos'), gastos:z.array(z.uuid()).min(1).max(100),
+    estado:z.enum(['aprobado','devuelto']), motivo:texto.optional() }),
   z.object({ accion: z.literal('revision'), gasto: z.uuid(), estado: z.enum(['aprobado','devuelto']),
     importe: dinero, motivo: texto }),
   z.object({ accion: z.literal('entrega'), fecha: z.iso.date().optional() }),
@@ -184,7 +186,7 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
 }
 
 export async function registrarOperacion(
-  sql: Sql, viaje: string, negocio: string, datos: z.infer<typeof operacion>, rol: string,
+  sql: Sql, viaje: string, negocio: string, datos: z.infer<typeof operacion>, rol: string, actor: string,
 ) {
   const [actual] = await sql`select customer,apertura,acuerdos,cerrado_en,reasignado_en,cancelado_en from campo.trips where id=${viaje} for update`;
   if (datos.accion === 'compra' && datos.claveCaptura) {
@@ -197,7 +199,7 @@ export async function registrarOperacion(
     if (existente) return { entrega: existente, existente: true };
   }
   if (actual.reasignado_en) throw new ConflictException('El expediente del viaje reasignado es de solo lectura.');
-  if (actual.cerrado_en && !['gasto','gastos','revision','resolverGasto','abono'].includes(datos.accion)) {
+  if (actual.cerrado_en && !['gasto','gastos','revision','resolverGasto','resolverLoteGastos','abono'].includes(datos.accion)) {
     throw new ConflictException('El viaje ya está cerrado.');
   }
   if (!['acuerdos','cancelarViaje'].includes(datos.accion) && !actual.acuerdos) {
@@ -207,7 +209,8 @@ export async function registrarOperacion(
     case 'cancelarViaje':
     case 'cancelarCompra': {
       const [bloqueo] = await sql`select
-        exists(select 1 from campo.remisiones_entrega where viaje=${viaje}) remision,
+        (exists(select 1 from campo.remisiones_entrega where viaje=${viaje})
+          or exists(select 1 from campo.documentos_compra where viaje=${viaje})) remision,
         exists(select 1 from campo.gastos where viaje=${viaje} and estado<>'pendiente') revision,
         exists(select 1 from campo.abonos_chofer where viaje=${viaje}) abono,
         exists(select 1 from campo.lineas_cobro where viaje=${viaje}) cobro`;
@@ -375,16 +378,35 @@ export async function registrarOperacion(
       }
       return { gastos: cambios };
     }
-    case 'resolverGasto': {
+    case 'resolverGasto':
+    case 'resolverLoteGastos': {
+      if (actual.cerrado_en && ['encargado','estibador'].includes(rol)) {
+        throw new ForbiddenException('La revisión posterior al cierre corresponde a Administración.');
+      }
       if (datos.estado === 'devuelto' && !datos.motivo) throw new BadRequestException('Indica el motivo de devolución.');
-      const [previo] = await sql`select estado,importe,requiere_revision_ticket from campo.gastos
-        where viaje=${viaje} and id=${datos.gasto}`;
-      if (!previo) throw new NotFoundException('Gasto no encontrado.');
-      if (previo.estado !== 'pendiente') throw new ConflictException('Este gasto está ' + previo.estado + '. Recarga el expediente.');
-      const [nuevo] = await sql`update campo.gastos set estado=${datos.estado},requiere_revision_ticket=false
-        where viaje=${viaje} and id=${datos.gasto} and estado='pendiente' returning id,estado,importe`;
-      if (!nuevo) throw new ConflictException('El gasto cambió. Recarga el expediente.');
-      return { previo,nuevo };
+      const ids = datos.accion === 'resolverGasto' ? [datos.gasto] : datos.gastos;
+      if (new Set(ids).size !== ids.length) throw new BadRequestException('Selecciona cada gasto una sola vez.');
+      const previos = await sql`select id,estado,importe,requiere_revision_ticket from campo.gastos
+        where viaje=${viaje} and id=any(${ids}::uuid[]) and estado='pendiente' for update`;
+      if (previos.length !== ids.length) throw new ConflictException('La selección cambió. Recarga el expediente.');
+      if (datos.estado === 'aprobado') {
+        const [propio] = await sql`select 1 from campo.audit a
+          cross join lateral jsonb_array_elements(coalesce(a.details->'cambios'->'gastos','[]')) g
+          where a.business_id=${negocio} and a.actor_id=${actor} and a.action in ('gasto','gastos')
+            and a.details->>'tripId'=${viaje} and (g->>'id')::uuid=any(${ids}::uuid[]) limit 1`;
+        if (propio) {
+          const [otro] = await sql`select 1 from campo.members m join campo.businesses b on b.id=m.business_id
+            where m.business_id=${negocio} and m.user_id<>${actor} and
+              (m.user_id=b.owner_id or m.role='administrador' or
+                (m.role='encargado' and m.revisar_operaciones and ${!actual.cerrado_en} and exists(
+                  select 1 from campo.assignments a where a.trip_id=${viaje} and a.user_id=m.user_id))) limit 1`;
+          if (otro) throw new ConflictException('Otra persona autorizada debe aprobar los gastos que capturaste.');
+          if (!datos.motivo) throw new BadRequestException('Indica el motivo para aprobar un gasto propio.');
+        }
+      }
+      const nuevos = await sql`update campo.gastos set estado=${datos.estado},requiere_revision_ticket=false,motivo_resolucion=${datos.motivo ?? null}
+        where viaje=${viaje} and id=any(${ids}::uuid[]) returning id,estado,importe`;
+      return datos.accion === 'resolverGasto' ? { previo:previos[0],nuevo:nuevos[0] } : { previos,nuevos };
     }
     case 'revision': {
       const [previo] = await sql`select estado,importe,requiere_revision_ticket from campo.gastos where viaje=${viaje} and id=${datos.gasto}`;

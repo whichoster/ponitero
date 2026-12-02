@@ -20,13 +20,13 @@ const camposNota = [
 type Nota = Record<typeof camposNota[number][0] | 'anotaciones' | 'emisorId' | 'clienteId', string> &
   { emisor: Fiscal; cliente: Fiscal };
 type Documento = { folio: string; tiene_pdf: boolean };
-type Estado = { borrador: Nota | null; emitida: (Documento & { fiscal: Nota | null }) | null;
+type Estado = { borrador: Nota | null; emitida: (Documento & { fiscal: Nota | null; facturada: boolean }) | null;
   cargas: { variedad: string; kg: string }[]; historial: (Documento & { reemplazo: string; motivo: string })[] };
 const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const fiscalVacio = { alias:'', razon:'', rfc:'', domicilio:'', ciudad:'', estado:'', cp:'' };
 const mensajeDe = (error: unknown) => error instanceof Error ? error.message : 'No se pudo completar la operación.';
 
-async function solicitar<T>(ruta: string, token: string, datos?: object): Promise<T> {
+export async function solicitar<T>(ruta: string, token: string, datos?: object): Promise<T> {
   const response = await fetch(api + ruta, {
     method: datos ? 'POST' : 'GET',
     headers: { Authorization:'Bearer ' + token, ...(datos && {'Content-Type':'application/json'}) },
@@ -174,7 +174,8 @@ export function PrepararRemision({ ruta, catalogo, token, cliente:clienteViaje, 
 
   return <section>
     {estado?.emitida?.tiene_pdf && <button type="button" className="secondary" onClick={() => void consultar(estado.emitida!)}>Ver PDF vigente</button>}
-    {!nota && estado && (estado.emitida?.fiscal || (!estado.emitida && puedePreparar)) &&
+    {estado?.emitida?.facturada && <p>La remisión respalda una factura. Las correcciones se registran en Cobranza.</p>}
+    {!nota && estado && ((estado.emitida?.fiscal && !estado.emitida.facturada) || (!estado.emitida && puedePreparar)) &&
       <button type="button" onClick={iniciar}>{estado.emitida ? 'Reemplazar remisión' : 'Preparar remisión'}</button>}
     {nota && !modificando && !!estado?.cargas?.length && <p>Kilos confirmados de salida<br />
       {estado.cargas.map(item => <span key={item.variedad}>{item.variedad} · {item.kg} kg<br /></span>)}</p>}

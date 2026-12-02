@@ -60,10 +60,12 @@ En Supabase local se comprobaron la aprobación concurrente con una sola resoluc
 
 ## Pendiente
 
-- Emisión y descarga de PDF, revisión de gastos por lote y ajustes de saldo de la definición revisada.
-- Reportes por negocio y exportación de datos fuera del expediente de viaje.
-- Catálogos generales, evidencias adjuntas y cancelación con traslado de gastos o adelantos.
-- Expediente fiscal, custodia de XML y conciliación contable.
+- Validar en navegador el recorrido completo de emisión y descarga de la remisión estimada a la empresa y la captura y resolución de lotes con Encargados.
+- Completar las devoluciones y aplicaciones de excedentes de productores y los saldos a favor de clientes. Los importes ya se identifican después del reemplazo de compra o ajuste de factura.
+- Incorporar reportes por negocio y ampliar la exportación del expediente a datos agregados.
+- Ampliar los catálogos generales y las evidencias adjuntas. El catálogo fiscal de emisores y clientes ya está disponible.
+- Definir el traslado de gastos o adelantos al cancelar, incluidos los criterios de elegibilidad y el vínculo de origen y destino.
+- Incorporar el expediente fiscal, la custodia de XML y la conciliación contable. Los ajustes de factura registran el UUID de respaldo y conservan las aplicaciones previas.
 
 Consulta los criterios de aceptación de cada módulo en el [análisis funcional](analisis-funcional.md).
 
@@ -84,3 +86,19 @@ Se aplicó la migración en Supabase local. Con cuentas de demostración se veri
 La captura rápida de tickets recupera en el mismo navegador el borrador de la cuenta, el negocio y el viaje. Si hay un único productor y finca en el expediente, se proponen esos datos. La variedad puede recuperarse del ticket, del borrador o del contexto del viaje. Los kilos previstos siguen como referencia. Los campos de fecha de los formularios usan el calendario de Ciudad de México cuando falta una fecha guardada.
 
 Al guardar una compra nueva se crea una copia del reporte y un aviso en Inicio para cada Encargado y Estibador asignado. Se aplicó la migración en Supabase local. Con cuentas de demostración se verificaron ambos roles, un total de $210.00 de canastos aprobados con la escalera pendiente, dos solicitudes de guardado simultáneas y la denegación desde otro negocio.
+
+
+### Remisiones de compra, revisión por lote y ajustes de factura
+
+- La remisión de compra se emite con kilos confirmados y precios aprobados. Se descarga el PDF vigente y los reemplazados. Los pagos conservan su documento de origen y se contabilizan en la remisión vigente.
+- La remisión estimada preserva sus kilos y precio al reemplazarse. Registrar una factura de producto bloquea los reemplazos nuevos. Reintentar el mismo reemplazo recupera el folio ya emitido.
+- En Gastos y chofer se pueden aprobar o devolver varios pendientes del mismo viaje en una transacción. Se valida cada gasto y el motivo común de devolución. Un conflicto deja intacto el lote.
+- Cobranza registra aclaraciones sin cambiar el saldo y ajustes respaldados por el UUID de un CFDI de reemplazo o una nota de crédito. Conserva el historial de importes y las aplicaciones. Un excedente se muestra a favor del cliente.
+
+En Supabase local se verificaron el cambio de 7,500 a 7,450 kg en la remisión de compra, el peso original en la salida, el saldo de $26,000.00 con un solo pago de $20,000.00, los PDF históricos, el rechazo de lotes desactualizados, el ajuste de factura con depósitos aplicados y el aislamiento entre negocios. En el navegador se verificaron los saldos y el historial en Compras y Cobranza. Se revisó visualmente el PDF de compra.
+
+### Superadministración y datos de registro en Empleados
+
+Empleados muestra nombre completo, alias, correo, negocio, rol solicitado y rol vigente. La API conserva el rol solicitado por negocio cuando cambia el vigente y la tabla identifica los campos sin registro. El Superadministrador puede cambiar el rol entre Administrador, Encargado y Estibador en cualquier negocio y asignar un Dueño confirmado mediante transferencia de titularidad.
+
+En Supabase local se comprobaron los cambios de rol sin membresía del Superadministrador, la transferencia con un solo titular, el rol del titular saliente, las asignaciones por revisar al pasar de Encargado a Estibador, las altas directas sin rol solicitado y el aislamiento entre negocios. La compilación de API y web pasó con Node.js 22.

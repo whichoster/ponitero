@@ -93,15 +93,19 @@ Al abrir un negocio, **Inicio** muestra los pendientes del rol.
 
 En **Viajes**, se muestran en una lista los viajes abiertos. Cada viaje se identifica por folio del viaje, cliente y estado. **Registrar viaje** está en ese apartado en el encabezado, **Ir al viaje aprobado** abre directamente su expediente a una pagina nueva. Las secciones del expediente son **Resumen**, **Compra a Productor**, **Gastos**, según los permisos del rol. El resumen orienta a la siguiente acción y el saldo del viaje enlaza a su vista en Cobranza. El negocio, el apartado y el viaje se conservan en la dirección de la página. Cambiar de sección dentro del mismo expediente conserva el borrador.
 
-En el encabezado de **Viajes**, **Comprar a productores** abre el selector de viajes del negocio activo para Administración y los roles que ya tienen acceso administrativo. La lista identifica cada viaje por su folio, cliente y estado. Al elegir uno, se abre **Compras** en ese expediente. **Volver al selector de viajes** conserva el negocio y permite elegir otro viaje.
+En el encabezado de **Viajes**, **Comprar a productores** está disponible para los roles que ya tienen acceso administrativo. Desde la lista abre el selector del negocio activo, que muestra folio, cliente y estado. Desde un expediente abierto lleva directamente a **Compras** de ese viaje. **Volver al selector de viajes** conserva el negocio y permite elegir otro viaje.
 
 **Empleados** abre una página independiente. La tabla consulta las membresías activas del negocio en PostgreSQL y presenta 20 registros por página, ordenados por correo. Muestra nombre completo, alias, correo, negocio, rol solicitado y rol vigente, además de los permisos y acciones correspondientes. El rol solicitado corresponde al registro en ese negocio y se conserva aunque cambie el rol vigente. Los campos faltantes muestran **Sin registro**. La contraseña queda fuera de la tabla y de la respuesta de la API. Solo ofrece acciones autorizadas para cada fila.
 
-- **Agregar empleado** abre un modal para vincular una cuenta registrada y confirmada. El superadministrador puede agregar cual quier Participante. El Administrador del negocio con permiso de gestión puede agregar encargados.
-- El icono de **Editar** abre un modal donde el superadministrador puede activar o revocar el permiso para gestionar encargados de un Dueño de negocio y/o Administrador. El correo y el rol se muestran como datos de referencia.
+- **Agregar empleado** se activa en el último renglón de cada página, con `--` como valor de presentación de campos vacíos. Captura el correo de una cuenta confirmada, el rol autorizado y el motivo. Al guardar, la cuenta se ordena con la lista y se recuperan su nombre y alias.
+- **Editar** habilita el rol vigente y sus permisos en la misma fila, con **Guardar**, **Cancelar** y motivo. Los demás datos se consultan desde la cuenta o la membresía. El Superadministrador puede abrir **Transferir titularidad** desde **Rol vigente** de la cuenta destino. Antes de guardar, la confirmación identifica al titular actual y al destinatario. Para una cuenta confirmada fuera de la lista, usar **Transferir a otra cuenta**.
 - El icono de **Eliminar** confirma la baja individual. **Eliminar seleccionados** permite dar de baja a varios empleados. La casilla de encabezado selecciona las filas elegibles de la página actual. La selección y su contador se conservan al pasar de página.
 - El modal de baja identifica a las personas afectadas, pide un motivo y requiere confirmación. El superadministrador puede dar de baja a cualquier Participante.
 - El Dueño de negocio y/o Administrador con permiso de gestión solo puede dar de baja a encargados del mismo negocio. La API valida todo el lote y aplica las bajas en una sola transacción. Si alguna baja no procede, el lote queda intacto. Cada baja revoca la membresía y las asignaciones de ese negocio y conserva la cuenta y el historial de operaciones.
+
+### Presentación de registros en tablas
+
+Empleados, Viajes y Solicitudes presentan tablas con encabezados fijos al desplazar, separadores suaves y estados visibles. Compras, Gastos, Remisiones y Cobranza usan filas compactas y alternas, valores numéricos alineados a la derecha y totales donde corresponda. Los catálogos, avisos e historiales usan el mismo sistema. En celular quedan visibles las columnas esenciales y se pueden desplegar los demás datos del registro y sus acciones. Los formularios, los PDF y los indicadores de resumen conservan sus formatos.
 
 ### Registro de negocio con nombre existente
 
@@ -130,7 +134,7 @@ Cada apartado y cada paso de captura permite **Volver** con una flecha hacia la 
 
    Al ajustar una opción, mostrar kilos estimados en fábrica, costo total, reserva, utilidad en pesos y margen después de la reserva. Conforme se guardan tickets, incorporar los kilos e importes ya comprometidos y simular las compras para completar la carga. **Guardar estimación** conserva una versión del escenario. mostrar la estimacion de manera clara y entendible para **Modificar estimación** precarga la última versión y guarda una nueva al confirmar.
 
-4. **Comprar a productores.** Registrar los comprobantes de origen de la compra. Cada ticket conserva su propio **Folio de compra**, único en todo el negocio incluso entre viajes y después de cancelar el ticket, junto con la finca, el productor, la variedad, los kilos, el precio de compra por tonelada y el importe. El precio puede variar entre tickets. Generar una sola remisión por proveedor y viaje, con un renglón por ticket y los totales de peso e importe, incluso si hay varias fincas. Las variedades iniciales son piña fresca Cayena, MD2, Champaca y Otra con descripción. Conservar el precio y la reserva pactados por compra. La reserva comercial se reparte entre todos los productores por kilos comprados, con o sin CFDI. Registrar los pagos y saldos por compra.
+4. **Comprar a productores.** Registrar los comprobantes de origen de la compra. Cada ticket conserva su propio **Folio de compra**, único entre los tickets activos del negocio, incluso entre viajes, junto con la finca, el productor, la variedad, los kilos, el precio de compra por tonelada y el importe. El precio puede variar entre tickets. Generar una sola remisión por proveedor y viaje, con un renglón por ticket y los totales de peso e importe, incluso si hay varias fincas. Las variedades iniciales son piña fresca Cayena, MD2, Champaca y Otra con descripción. Conservar el precio y la reserva pactados por compra. La reserva comercial se reparte entre todos los productores por kilos comprados, con o sin CFDI. Registrar los pagos y saldos por compra.
 
    **Agregar ticket de productor o de báscula** permite a Administración y a los Encargados y Estibadores autorizados capturar el **Folio de compra**, la tara, el peso bruto y el peso neto. Al seleccionar un productor con una remisión registrada, se muestra su **Folio de remisión de compra**. El peso neto es el bruto menos la tara y los descuentos del comprobante, si aplica
 
@@ -150,7 +154,7 @@ Cada apartado y cada paso de captura permite **Volver** con una flecha hacia la 
 
    **Pagos al productor.** En **Compra a Productor**, solo Administración o el Dueño del mismo negocio pueden registrar pagos parciales o totales desde la remisión de compra. Solicitar fecha, importe y referencia, con comprobante opcional. Mostrar el total de compra, el importe pagado y el saldo pendiente. Cada pago conserva su vínculo con la remisión y queda en el historial. El pago reduce el saldo con el productor. El costo de compra se calcula con los kilos y el precio aprobado. Si se reemplaza la remisión, la nueva reconoce los pagos ya realizados para calcular su saldo. Cada pago conserva su vínculo histórico con el **Folio de remisión de compra** original y cuenta una sola vez, aun si hay varios reemplazos.
 
-   Si los pagos reconocidos superan el total de la remisión vigente, mostrar **$0 por pagar** y registrar la diferencia como **saldo por recuperar del productor**. Administración o el Dueño pueden registrar una devolución del productor o aplicar el excedente a otra compra del mismo productor y negocio. Cada devolución o aplicación reduce el importe disponible y conserva su vínculo con la remisión de origen y con la compra de destino cuando corresponda. La API impide exceder el importe disponible o usarlo en otro negocio o para otro productor.
+   Si los pagos reconocidos superan el total de la remisión vigente, mostrar **$0 por pagar** y registrar la diferencia como **saldo por recuperar del productor**. Administración o el Dueño pueden registrar una devolución total o parcial del productor o aplicar todo o parte del excedente a otra compra del mismo productor y negocio. Cada devolución o aplicación reduce el importe disponible y conserva su vínculo con la remisión de origen y con la compra de destino cuando corresponda. La API impide exceder el importe disponible o usarlo en otro negocio o para otro productor.
 
 5. **Registrar gastos y adelantos.** Capturar cada pago de corte, estiba, canastos, escalera, agua, lonches, mandados y combustible para movimientos propios. Guardar fecha(poner  fecha actual por default), concepto, importe, encargado y evidencia cuando exista. Los adelantos al chofer deben ser capturados y registrados para ser considerados como parte del flete. El combustible que el comercializador paga para sus mandados se registra como gasto propio. Los demás gastos se capturan como desembolsos realizados. El saldo de flete al chofer queda pendiente hasta su liquidación contra el ticket de entrega al cliente. Los encargados capturan desde su celular en viajes asignados. Si hay una falla de red u otro impedimento, reportan el gasto por mensaje o llamada y el administrador lo captura indicando el origen, los cambios tienen que registrarse y mostrarse para consulta para el encargado o el administrador. Solo los gastos aprobados se suman al costo y al margen. las solicitudes de aprobacion deben poder verse agrupados por viajes y en una sola pagina en un formato de tabla para modifcar facil y rapido agrupando solicitudes por viaje
 
@@ -253,19 +257,21 @@ NestJS valida el acceso al negocio, al viaje y a cada gasto. PostgreSQL aplica l
 
 ### Cancelación operativa y de una compra
 
-El Encargado asignado, Administración, el Dueño y el Superadministrador pueden cancelar directamente un viaje abierto elegible. La acción **Cancelar viaje** pide un motivo y confirmación.
+El Estibador asignado puede **Cancelar viaje** directamente, con motivo y confirmación, si el viaje está abierto, todavía carece de remisiones emitidas y cumple los demás controles de cancelación directa. Si existe una remisión o un bloqueo que impide su cancelación directa, puede usar **Solicitar cancelación** con motivo. Solo puede existir una solicitud **Pendiente** por viaje. Si se rechaza, el viaje sigue abierto, el Estibador puede consultar el motivo y puede enviar otra solicitud con un nuevo motivo. El historial conserva cada decisión.
 
-El Estibador asignado puede usar **Solicitar cancelación** desde el expediente. Al confirmar el envío con un motivo, se crea una solicitud **Pendiente**. Solo puede existir una solicitud pendiente por viaje. El viaje sigue abierto mientras se revisa. El Encargado asignado, Administración, el Dueño y el Superadministrador pueden resolverla desde **Solicitudes** o desde el expediente. Si la aprueban, el viaje sale de la lista de abiertos y queda **Cancelado** en el historial. Si la rechazan, el viaje sigue abierto y el Estibador puede consultar el motivo del rechazo.
+El Encargado asignado, Administración, el Dueño y el Superadministrador pueden resolver la solicitud desde **Solicitudes** o desde el expediente, o cancelar directamente con motivo y confirmación. El Encargado asignado puede hacerlo aun con una remisión emitida. Al aprobar o cancelar directamente, el viaje sale de la lista de abiertos y queda **Cancelado** en el historial. Si hay remisiones, gastos revisados, pagos, cobros u otros movimientos vinculados que requieren resolución, se conservan y quedan **Pendientes de revisión**. Se permite consultarlos y se bloquean nuevos pagos y cobros hasta cerrar la revisión.
 
-NestJS valida el negocio, el rol y la asignación cuando corresponda. Al cancelar directamente o aprobar una solicitud, vuelve a verificar los bloqueos del viaje, incluidas remisiones emitidas, gastos revisados y movimientos de pago o cobro. Si hay un bloqueo, conserva el estado y muestra la causa para la corrección administrativa. La aprobación y la cancelación se guardan en una sola transacción. Si dos revisores intentan resolver la misma solicitud, se conserva la primera resolución y se pide al segundo que recargue. Si se cancela directamente con una solicitud pendiente, se cierra en la misma transacción como resuelta por cancelación directa. El historial conserva quién solicitó y quién resolvió, la fecha y el motivo de cada acción.
+El Encargado asignado, Administración o el Dueño pueden completar la revisión y confirmar qué saldos siguen vigentes. Si el Encargado detecta una diferencia, puede documentarla y solicitar un ajuste. Administración o el Dueño aplican los ajustes con motivo y respaldo antes de cerrar la revisión. Cerrar la revisión habilita únicamente los pagos y cobros que sigan procediendo, según los permisos vigentes.
 
-La cancelación de una compra conserva sus permisos vigentes y exige un motivo. Una compra cancelada se excluye de los pesos, el costo y la emisión. La API conserva su registro y motivo. Si el viaje ya tiene una remisión emitida, gastos revisados o movimientos de pago o cobro, aplicar el flujo de corrección administrativa. Antes de cancelar una compra con gastos vinculados, resolver esos gastos.
+NestJS valida negocio, rol, asignación y estado del viaje en cada acción. La aprobación y la cancelación se guardan en una sola transacción. En resoluciones simultáneas se conserva la primera y se pide recargar. Si se cancela directamente con una solicitud pendiente, se cierra en esa misma transacción. Registrar solicitante, revisor, fechas, motivos y resultado de la revisión.
+
+La cancelación de una compra conserva sus permisos vigentes y exige un motivo. Una compra cancelada se excluye de los pesos, el costo y la emisión. La API conserva su registro y motivo. Si el viaje ya tiene una remisión emitida, gastos revisados o movimientos de pago o cobro, aplicar el flujo de corrección administrativa. Antes de cancelar una compra con gastos vinculados, resolver esos gastos. Al confirmar la cancelación del ticket, se libera su **Folio de compra** para una captura nueva. El historial distingue el ticket cancelado del activo y conserva su viaje, registro y motivo. Cancelar el viaje por sí solo mantiene ocupados los folios de sus tickets activos.
 
 ### Acuerdos y cancelación del viaje
 
 Al cerrar el trato, conservar el precio de compra y la reserva pactada con cada productor. La remisión emitida conserva el precio de venta estimado. Si el cliente confirma un precio distinto para facturar la entrega, registrar el ajuste con su respaldo en el mismo expediente. Si se cancela el viaje para renegociar la operación, crear otro con sus propios acuerdos. El historial conserva el original y su vínculo con el nuevo.
 
-En el flujo de cancelación por renegociación, el usuario decide por cada gasto o adelanto si queda como pérdida o se traslada al nuevo viaje. Registrar el origen y el destino. Un importe trasladado cuenta en el viaje nuevo y no genera pérdida en el cancelado. Los datos relevantes del viaje cancelado pueden pasar al nuevo como referencia para el nuevo acuerdo. La reasignación desde **Cerrar operación** se rige por el flujo de reasignación y conserva sus movimientos como referencia de solo lectura.
+En el flujo de cancelación por renegociación, Administración o el Dueño pueden trasladar un gasto o adelanto total o parcialmente a un viaje del mismo negocio. Seleccionan el movimiento, el viaje destino abierto y el importe aprovechable. Un adelanto al chofer se traslada a un viaje del mismo chofer. El resto queda en el viaje original. El historial vincula ambos expedientes y cada importe se contabiliza una sola vez. Los datos del viaje cancelado pueden pasar al nuevo como referencia para el nuevo acuerdo. La reasignación desde **Cerrar operación** conserva sus movimientos como referencia de solo lectura.
 
 ## 4. Reglas de cálculo y control
 
@@ -411,6 +417,9 @@ Referencias oficiales para esa etapa: [SAT](https://www.sat.gob.mx/), [Código F
 
 ### Criterios de aceptación para el panel y la emisión de remisiones
 
+- La última fila de cada página de Empleados presenta el alta con `--`. Abrirla permite vincular por correo una cuenta confirmada. Una edición de rol o permisos requiere motivo y puede cancelarse antes de guardar.
+- Desde Rol vigente, el Superadministrador puede iniciar la transferencia a esa persona y confirmar los nombres o correos de origen y destino. En celular se pueden consultar las columnas secundarias de la tabla y operar el alta y la edición.
+
 - Al entrar al negocio aparece **Inicio** con los pendientes del rol. Abrir un viaje desde **Inicio** o **Viajes** muestra su expediente. El enlace de una solicitud aprobada abre su viaje. Cambiar de sección conserva el borrador y cancelar la salida permite seguir editándolo. La navegación de regreso recupera el negocio y la vista anterior.
 - Con más de 20 empleados, la tabla pagina desde la base y conserva la selección entre páginas. Los modales permiten agregar una cuenta, editar el permiso y confirmar bajas. Un usuario de otro negocio queda excluido. Una baja múltiple con una fila no autorizada conserva todas las membresías y asignaciones.
 - Guardar la primera estimación muestra los resultados del viaje. Modificarla precarga la última versión, muestra los resultados recalculados al guardar y conserva las versiones anteriores. El expediente recupera las capturas previas de otras personas autorizadas según los permisos del lector.
@@ -438,10 +447,11 @@ Referencias oficiales para esa etapa: [SAT](https://www.sat.gob.mx/), [Código F
 
 ### Criterios de aceptación para compras desde Viajes y cancelación del viaje
 
-- El acceso **Comprar a productores** aparece en **Viajes** para los roles autorizados. Elegir un viaje del negocio activo abre **Compras** y volver recupera el selector.
-- El Estibador asignado confirma una solicitud con motivo y el viaje permanece abierto. La API rechaza su cancelación directa, una segunda solicitud pendiente y el acceso de un usuario de otro negocio.
-- Un revisor autorizado aprueba y el viaje pasa a **Cancelado** en el historial. Si rechaza con motivo, el viaje permanece abierto y el Estibador puede consultar ese motivo. Un Encargado sin asignación queda fuera de la revisión.
-- Dos resoluciones simultáneas producen una sola decisión. La cancelación directa cierra cualquier solicitud pendiente. Si después de solicitar se registra un documento o movimiento que bloquea la cancelación, la aprobación se rechaza y el viaje y la solicitud conservan su estado.
+- **Comprar a productores** abre el selector desde la lista de Viajes. Si el expediente ya está abierto, lleva a Compras de ese viaje.
+- Un Estibador asignado puede cancelar directamente un viaje abierto sin remisiones si pasa los demás controles. Con una remisión emitida, solo puede solicitar la cancelación. La API rechaza el acceso ajeno al negocio y las solicitudes pendientes duplicadas.
+- Rechazar una solicitud mantiene el viaje abierto y permite otra con un nuevo motivo. Aprobarla cancela el viaje y conserva sus documentos y movimientos pendientes de revisión. Un Encargado sin asignación queda fuera de la revisión.
+- El Encargado asignado puede cancelar directamente un viaje con remisión. Dos resoluciones simultáneas producen una sola decisión y la cancelación directa cierra la solicitud que esté pendiente.
+- Consultar un viaje cancelado con movimientos pendientes conserva sus documentos y saldos. La API bloquea nuevos pagos o cobros hasta que el Encargado asignado, Administración o el Dueño confirme los saldos. Si el Encargado solicita un ajuste, Administración o el Dueño lo aplica con respaldo antes del cierre.
 
 ### Criterios de aceptación para la planeación de compra
 
@@ -458,7 +468,7 @@ Referencias oficiales para esa etapa: [SAT](https://www.sat.gob.mx/), [Código F
 - Al reasignar un viaje, el original conserva sus folios y el nuevo obtiene su propio consecutivo al aprobarse.
 - En el navegador, los apartados precargan los datos del viaje, muestran los cambios al guardar y conservan el borrador al volver entre pasos. Con Supabase local y cuentas de demostración se verifica que administración puede consultar y editar según sus permisos, que un encargado asignado ve y modifica solo los datos autorizados y que un usuario de otro negocio queda excluido. La implementación se comprueba con `npm run build` desde la raíz.
 
-- Capturar `731` o `C-731` guarda `C-731`. Un segundo ticket con ese folio se rechaza en el mismo viaje y en cualquier otro viaje del negocio. Si llegan dos capturas simultáneas, solo una se guarda. El ticket original puede conservar su folio al editarse y otro negocio puede usar ese mismo valor.
+- Capturar `731` o `C-731` guarda `C-731`. Un segundo ticket activo con ese folio se rechaza en el mismo viaje y en cualquier otro viaje del negocio. Si llegan dos capturas simultáneas, solo una se guarda. El ticket original puede conservar su folio al editarse y otro negocio puede usar ese mismo valor. Al cancelar el ticket, el folio queda disponible para otro viaje y el anterior sigue como **Cancelado**. Una cancelación rechazada mantiene ocupado el folio.
 
 ### Criterios de aceptación para la pantalla de compras
 
@@ -574,7 +584,17 @@ Ejecutar el recorrido en computadora y celular. En ambas vistas, comprobar que s
 
 ### Mejora futura
 
-Incorporar la exportación de datos o reportes por negocio, incluida la posibilidad de exportar antes de confirmar su eliminación.
+El reporte de **Operación y saldos** se consulta por periodo dentro del negocio. Presenta viajes, kilos comprados y entregados, ventas, compras, gastos, fletes, utilidad, saldos por pagar y saldos por cobrar. Incluye totales y exportación a CSV. El periodo filtra por fecha del viaje y los saldos corresponden a los movimientos vigentes al consultar. Mantener disponible la exportación del expediente antes de confirmar la eliminación de un negocio.
+
+### Catálogos operativos y evidencias
+
+Mantener catálogos de productores, fincas, choferes y vehículos por negocio. Al abrir un viaje o capturar un ticket, permitir seleccionar los datos ya registrados que correspondan al formulario. Conservar los datos de las operaciones históricas cuando cambien las fichas del catálogo.
+
+Permitir adjuntar fotos JPEG, PNG o WebP y PDF de hasta 4 MB a tickets de origen y de planta, gastos y pagos del viaje. Vincular cada archivo al registro respaldado y aplicar los permisos de su negocio y expediente.
+
+### Primera etapa de custodia fiscal
+
+Cargar y conservar el XML original, detectar UUID duplicados y vincular cada archivo con las operaciones o documentos que respalda. Comparar los importes en MXN del XML con los registros vinculados y mostrar las diferencias a Administración para conciliación asistida. Los archivos en otra moneda se conservan para revisión.
 
 ## 9. Arquitectura aprobada y ejecución local
 

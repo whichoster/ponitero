@@ -58,3 +58,32 @@ article { padding: .75rem 0; border-top: 1px solid #c6d7cb; }
 .detalle-gasto { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; }
 .detalle-gasto dt { font-weight: 650; }
 .detalle-gasto dd { margin-inline: 0; overflow-wrap: anywhere; }
+
+.tabla-desplazable { max-height: min(65vh, 39rem); overflow: auto; border: 1px solid #c6d7cb; border-radius: .65rem; }
+.tabla-registros { border-collapse: separate; border-spacing: 0; width: 100%; line-height: 1.4; }
+.tabla-registros th, .tabla-registros td { padding: .68rem .75rem; text-align: left; vertical-align: top; border-bottom: 1px solid #dce6df; overflow-wrap: anywhere; }
+.tabla-registros th { position: sticky; top: 0; z-index: 1; background: #e9f1eb; font-size: .88rem; }
+.tabla-compacta th, .tabla-compacta td { padding: .42rem .6rem; }
+.tabla-compacta tbody tr:nth-child(even) { background: #f4f8f5; }
+.tabla-registros .numero { text-align: right; font-variant-numeric: tabular-nums; }
+.tabla-registros tfoot { position: sticky; bottom: 0; background: #e9f1eb; font-weight: 650; }
+.tabla-registros .solo-movil { display: none; }
+.tabla-registros input:not([type=checkbox]), .tabla-registros select { min-width: 8rem; max-width: 100%; }
+.tabla-registros .edicion-fila td { background: #f4f8f5; }
+.estado-tabla { display: inline-block; border-radius: .85rem; background: #e4eee6; padding: .13rem .55rem; font-size: .88rem; }
+.detalle-tabla dl { margin-block: .4rem; }
+.detalle-tabla dt { font-weight: 650; }
+.detalle-tabla dd { margin-inline-start: 0; }
+@media (max-width: 680px) {
+  .tabla-registros .columna-secundaria { display: none; }
+  .tabla-registros td.solo-movil, .tabla-registros th.solo-movil { display: table-cell; }
+  .tabla-registros details.solo-movil { display: block; }
+  .tabla-registros th, .tabla-registros td { padding-inline: .4rem; }
+  .tabla-empleados td, .tabla-empleados th { min-width: 5.2rem; }
+}
+.edicion-empleado { display: grid; gap: .45rem; }
+.tabla-empleados td > .secondary { margin-top: .35rem; }
+@media (max-width: 680px) {
+  .tabla-empleados :is(td,th):first-child { min-width: 0; }
+  .tabla-empleados .correo-alta { min-width: 9rem; }
+}

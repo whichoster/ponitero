@@ -1,5 +1,7 @@
 'use client';
 
+import { TablaRegistros } from './tabla-registros';
+
 import { fechaLocal } from './fecha-local';
 
 import { useEffect, useState } from 'react';
@@ -68,10 +70,12 @@ export function DatosFacturacion({ ruta, token }: { ruta: string; token: string 
       disabled={ocupado} onClick={() => setFicha({ tipo, datos:fiscalVacio, activa:true, predeterminada:false })}>
       {tipo === 'emisor' ? 'Agregar entidad emisora' : 'Agregar cliente'}
     </button>)}</div>
-    {fichas.map(item => <p key={item.id}>{item.tipo === 'emisor' ? 'Emisor' : 'Cliente'} · {item.datos.alias}
-      {' · '}{item.datos.razon}{item.predeterminada ? ' · Predeterminada' : !item.activa ? ' · Inactiva' : ''}{' '}
-      <button type="button" className="secondary" disabled={ocupado} onClick={() => setFicha(item)}>Editar</button>
-    </p>)}
+    <TablaRegistros nombre="Catálogo fiscal" columnas={['Tipo','Alias',{ titulo:'Razón social',detalle:true },
+      { titulo:'RFC',detalle:true },{ titulo:'Domicilio fiscal',detalle:true },'Estado']}
+      filas={fichas.map(item=>({ id:item.id,celdas:[item.tipo === 'emisor' ? 'Emisor' : 'Cliente',item.datos.alias,
+        item.datos.razon,item.datos.rfc,[item.datos.domicilio,item.datos.ciudad,item.datos.estado,item.datos.cp].filter(Boolean).join(', '),
+        <span className="estado-tabla" key="estado">{item.predeterminada ? 'Predeterminada' : item.activa ? 'Activa' : 'Inactiva'}</span>],
+        acciones:<button type="button" className="secondary" disabled={ocupado} onClick={()=>setFicha(item)}>Editar</button> }))} />
     {ficha && <form className="captura" onSubmit={async event => {
       event.preventDefault();
       setOcupado(true);
@@ -177,8 +181,9 @@ export function PrepararRemision({ ruta, catalogo, token, cliente:clienteViaje, 
     {estado?.emitida?.facturada && <p>La remisión respalda una factura. Las correcciones se registran en Cobranza.</p>}
     {!nota && estado && ((estado.emitida?.fiscal && !estado.emitida.facturada) || (!estado.emitida && puedePreparar)) &&
       <button type="button" onClick={iniciar}>{estado.emitida ? 'Reemplazar remisión' : 'Preparar remisión'}</button>}
-    {nota && !modificando && !!estado?.cargas?.length && <p>Kilos confirmados de salida<br />
-      {estado.cargas.map(item => <span key={item.variedad}>{item.variedad} · {item.kg} kg<br /></span>)}</p>}
+    {nota && !modificando && !!estado?.cargas?.length && <TablaRegistros nombre="Kilos confirmados de salida" compacta
+      columnas={['Variedad',{ titulo:'Peso confirmado (kg)',numero:true }]}
+      filas={estado.cargas.map(item=>({ id:item.variedad,celdas:[item.variedad,item.kg] }))} />}
     {nota && !modificando && !kilosConfirmados && <p>Confirma los kilos de todos los tickets de origen para emitir.</p>}
     {nota && <form className="captura" onSubmit={event => {
       event.preventDefault();
@@ -217,8 +222,9 @@ export function PrepararRemision({ ruta, catalogo, token, cliente:clienteViaje, 
       </div>
     </form>}
     {!!estado?.historial.length && <details><summary>Historial de remisiones</summary>
-      <ul>{estado.historial.map(doc => <li key={doc.folio}>{doc.folio} · Reemplazada por {doc.reemplazo} · {doc.motivo}{' '}
-        {doc.tiene_pdf && <button type="button" className="secondary" onClick={() => void consultar(doc)}>Ver PDF</button>}</li>)}</ul>
+      <TablaRegistros nombre="Historial de remisiones" compacta columnas={['Folio','Reemplazada por',{ titulo:'Motivo',detalle:true }]}
+        filas={estado.historial.map(doc=>({ id:doc.folio,celdas:[doc.folio,doc.reemplazo,doc.motivo],
+          acciones:doc.tiene_pdf && <button type="button" className="secondary" onClick={()=>void consultar(doc)}>Ver PDF</button> }))} />
     </details>}
     {pdf && <><p><a href={pdf} download="remision.pdf">Descargar PDF</a></p>
       <iframe title="PDF de la remisión" src={pdf} style={{ width:'100%', height:'65vh', border:0 }} /></>}

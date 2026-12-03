@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import type postgres from 'postgres';
 import { z } from 'zod';
+import { verificarPagosSuspendidos } from './cancelaciones';
 
 type Sql = postgres.TransactionSql;
 const texto = z.string().trim().min(1).max(200);
@@ -75,6 +76,9 @@ export async function registrarCobro(sql: Sql, negocio: string, datos: z.infer<t
         returning viaje`;
       if (!actualizada) throw new BadRequestException('Verifica los importes y las retenciones de la corrección.');
     }
+    const [sinRespaldo]=await sql`select 1 from campo.saldos_documento_cobro d
+      where d.id=${datos.documento} and d.saldo>0 and exists(select 1 from campo.creditos_cliente c where c.origen=d.id)`;
+    if (sinRespaldo) throw new ConflictException('El ajuste dejaría sin respaldo un saldo a favor aplicado o devuelto.');
     const [ajuste] = await sql`insert into campo.ajustes_cobranza(documento,tipo,referencia,fecha,motivo,actor,datos)
       values(${datos.documento},${datos.tipo},${respaldo ?? null},${datos.fecha},${datos.motivo},${actor},
         ${sql.json({ referenciaOriginal:doc.referencia, anteriores, vigentes:datos.lineas })}) returning id`;
@@ -86,6 +90,7 @@ export async function registrarCobro(sql: Sql, negocio: string, datos: z.infer<t
     if (!referencia.success) throw new BadRequestException('Indica el UUID de la factura timbrada.');
     if (datos.fechaEnvio < datos.fecha) throw new BadRequestException('El envío debe ser en la fecha de emisión o después.');
     const ids = datos.lineas.map(item => item.viaje);
+    await verificarPagosSuspendidos(sql,ids);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Selecciona cada viaje una sola vez.');
     const viajes = await sql`
       select t.id,t.customer,r.venta producto,round(f.kg*(t.acuerdos->>'fleteCliente')::numeric/1000,2) flete
@@ -133,6 +138,9 @@ export async function registrarCobro(sql: Sql, negocio: string, datos: z.infer<t
     where negocio=${negocio} and id=${datos.documento} and cliente=${fondo.cliente}`;
   if (!documento) throw new NotFoundException('Documento del cliente no encontrado.');
   if (datos.fecha < documento.fecha_documento) throw new BadRequestException('La aplicación es anterior a la emisión del documento.');
+  const destinosPago = await sql`select viaje from campo.lineas_cobro where documento=${documento.id}
+    and (${datos.partidas.some(partida=>!partida.viaje)} or viaje=any(${datos.partidas.flatMap(partida=>partida.viaje ? [partida.viaje] : [])}::uuid[]))`;
+  await verificarPagosSuspendidos(sql,destinosPago.map(fila=>fila.viaje));
   const encabezado = fondo.tipo === 'adelanto' && documento.concepto === 'flete';
   const destinos = datos.partidas.map(p => p.viaje ?? null);
   if (new Set(destinos).size !== destinos.length || destinos.some(v => (v === null) !== encabezado)) {

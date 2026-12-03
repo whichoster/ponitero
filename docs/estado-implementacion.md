@@ -1,17 +1,19 @@
 # Estado de implementación
 
+El estado corresponde al código local al 3 de diciembre de 2026. La revisión comprende funcionalidades implementadas, pruebas realizadas y cambios definidos en el análisis funcional.
+
 ## Disponible
 
 - Registro y aprobación de negocios, roles, asignación de viajes e historial.
 - Altas, bajas y permisos por negocio. La eliminación confirmada revoca el acceso y conserva las operaciones y su historial. El registro detecta nombres equivalentes por mayúsculas y espacios.
 - Apertura directa y solicitudes de viaje con devolución, corrección, aprobación y asignación al solicitante. La apertura registra los datos comerciales y del vehículo en dos pasos que conservan la captura al volver.
-- El panel abre en **Inicio**, con pendientes y accesos por rol. El expediente separa compras, gastos y chofer, entrega y cierre, y cobranza. La página **Empleados** pagina de 20 en 20 y ofrece alta, edición de permisos y bajas individuales o múltiples según el rol.
+- El panel abre en **Inicio**, con pendientes y accesos por rol. El expediente separa compras, gastos y chofer, entrega y cierre, y cobranza. La página **Empleados** pagina de 20 en 20 y ofrece alta en el último renglón, edición de rol y permisos en fila y bajas individuales o múltiples según el rol.
 - Administración puede editar una solicitud antes de aprobarla o devolverla, y cancelarla con motivo. Desde el cierre puede reasignar un viaje y generar una solicitud editable que conserva el vínculo con el expediente original de solo lectura.
 - Asignación de vehículo por administración o por un encargado del viaje. Las placas identifican al vehículo y se pueden reutilizar cuando termina el viaje anterior. El panel tiene **Solicitar viaje** en el encabezado y flechas de regreso.
 - **Planear la compra** compara ofertas de uno o varios productores por utilidad y margen después de la reserva del 1.25%. Precarga la carga y la merma sugerida para mayo o diciembre, incorpora el costo y peso de los tickets guardados y conserva versiones al guardar. La primera estimación sigue siendo la base de la reserva sugerida por productor.
 - **Modificar estimación** precarga la última versión y conserva las anteriores. El expediente reúne las capturas del viaje y aplica los permisos de consulta por rol.
 - Tickets de finca, remisiones agrupadas por productor, remisión de entrega y cotejo del ticket de fábrica con el correo de recepción.
-- **Comprar a productores** agrupa los tickets por productor y muestra el folio base y los kilos comprados y pendientes. Las remisiones de compra usan el consecutivo `C-n` por negocio con un sufijo fijo por productor. Administración puede corregir el ticket de un viaje abierto con motivo e historial. Los gastos vinculados a un peso corregido quedan señalados para revisión. El encargado puede iniciar un gasto desde un ticket de su viaje asignado.
+- **Comprar a productores** agrupa los tickets por productor y muestra el folio base y los kilos comprados y pendientes. Las remisiones de compra usan el consecutivo `C-n` por negocio con un sufijo fijo por productor. Administración puede corregir el ticket de un viaje abierto con motivo e historial. Los gastos vinculados a un peso corregido quedan señalados para revisión. El encargado o Estibador puede iniciar un gasto desde un ticket de su viaje asignado.
 - Administración puede emitir la remisión estimada antes del pesaje en planta con los pesos de origen confirmados, incluso si hay precios de compra pendientes. El expediente muestra su folio `F-n`, variedades, kilos e importe estimado. Conserva las remisiones anteriores como históricas. Para las remisiones estimadas, la captura de báscula valida bruto, tara y descuentos, requiere confirmar el neto y usa ese peso y el precio definitivo para calcular el importe de venta.
 - Captura y aprobación de gastos, abonos al chofer, cierre operativo y cálculo de costo, merma y rentabilidad.
 - En **Capturar gasto**, Administración y encargados asignados pueden registrar varios **Conceptos adicionales** con cantidad y tarifa unitaria. **Canastos** precarga la cantidad del vehículo cuando existe. La API calcula los importes y guarda el lote completo para revisión.
@@ -22,7 +24,7 @@
 - **Cobranza** registra facturas de piña y remisiones de flete con uno o varios viajes confirmados del mismo cliente. Muestra importes y saldos separados, retenciones documentadas y depósitos pendientes de aplicar. La remisión de flete permite descargar su nota operativa. La vista abre en **Saldos por viaje** y organiza la captura en **Facturas y fletes**, **Depósitos y adelantos** y **Aplicaciones y devoluciones**.
 - Administración registra adelantos con temporada de origen, aplica parcialidades a facturas o al encabezado de una remisión de flete y registra devoluciones con referencia. El expediente muestra los saldos por concepto y el historial conserva las aplicaciones.
 
-- Desde **Empleados**, Administración puede abrir **Comprar a productores**, elegir un viaje del mismo negocio y entrar directamente a su sección de compras. En **Capturar gastos**, puede consultar el gasto original y aprobarlo o devolverlo con motivo si sigue pendiente.
+- Desde **Viajes**, los roles administrativos pueden abrir **Comprar a productores**. La lista abre el selector y el expediente abre directamente las Compras de su viaje. En **Capturar gastos**, puede consultar el gasto original y aprobarlo o devolverlo con motivo si sigue pendiente.
 
 - **Empleados** incluye solicitudes de cuenta por negocio, aprobación con correo confirmado, rechazo con motivo, alta de Estibador, edición de permisos operativos y transferencia de titularidad por el superadministrador. **Agregar ticket de productor o de báscula** abre el formulario de Compras desde la barra del viaje para quienes tienen permiso.
 
@@ -58,22 +60,15 @@ En Supabase local se verificaron por API el alta sin folio de ticket, la separac
 
 En Supabase local se comprobaron la aprobación concurrente con una sola resolución, la restricción de altas administrativas, el rechazo con motivo, el aislamiento entre negocios, la revocación con token vigente, el cambio de Encargado a Estibador y la transferencia con historial privado. Se verificó que el Estibador puede capturar un ticket sin asignar su precio y que el Encargado asignado puede confirmar los kilos y aprobar el precio en acciones separadas. En el navegador se abrió la bandeja de Empleados con un Dueño y se guardó un ticket como Estibador en una vista de 390 px.
 
-## Pendiente
-
-- Validar en navegador el recorrido completo de emisión y descarga de la remisión estimada a la empresa y la captura y resolución de lotes con Encargados.
-- Completar las devoluciones y aplicaciones de excedentes de productores y los saldos a favor de clientes. Los importes ya se identifican después del reemplazo de compra o ajuste de factura.
-- Incorporar reportes por negocio y ampliar la exportación del expediente a datos agregados.
-- Ampliar los catálogos generales y las evidencias adjuntas. El catálogo fiscal de emisores y clientes ya está disponible.
-- Definir el traslado de gastos o adelantos al cancelar, incluidos los criterios de elegibilidad y el vínculo de origen y destino.
-- Incorporar el expediente fiscal, la custodia de XML y la conciliación contable. Los ajustes de factura registran el UUID de respaldo y conservan las aplicaciones previas.
-
-Consulta los criterios de aceptación de cada módulo en el [análisis funcional](analisis-funcional.md).
+## Implementaciones recientes
 
 ### Folio de compra único por negocio
 
-La captura y la corrección usan **Folio de compra** con prefijo `C-`. PostgreSQL impide reutilizar el mismo folio dentro del negocio, incluidos otros viajes y tickets cancelados. El folio de la remisión agrupada se identifica por separado.
+La captura y la corrección usan **Folio de compra** con prefijo `C-`. PostgreSQL impide duplicar folios entre tickets activos del mismo negocio, incluso entre viajes. Cancelar un ticket libera su folio y conserva el registro cancelado en el historial. El folio de la remisión agrupada se identifica por separado.
 
 En Supabase local, una prueba revertida comprobó el prefijo, el rechazo de duplicados en el mismo viaje y entre viajes, la edición del ticket original y el uso del mismo folio en otro negocio. Supabase local tenía cuatro grupos duplicados, todos en viajes de prueba de Piñas del Sur (`QA-A1`, `QA-A2`, `QA-B` y `T-1`). Se conservó el folio de la primera ejecución y se añadió la referencia del viaje al folio de siete copias de prueba en `QA-00057-1796103819567`, `QA-00057-1796103865133` y `PRUEBA-TARIFA-1795826810745`. Se conservaron los identificadores y el gasto asociado al último viaje. La migración se aplicó en Supabase local.
+
+La migración de unicidad entre tickets activos se aplicó en Supabase local. Se verificaron por API la nueva captura en otro viaje tras cancelar el ticket, la conservación del original en el historial, el bloqueo por gastos vinculados, la cancelación del viaje sin liberar sus folios y dos capturas simultáneas con un solo registro exitoso.
 
 ### Datos de facturación y remisión para la empresa
 
@@ -102,3 +97,26 @@ En Supabase local se verificaron el cambio de 7,500 a 7,450 kg en la remisión d
 Empleados muestra nombre completo, alias, correo, negocio, rol solicitado y rol vigente. La API conserva el rol solicitado por negocio cuando cambia el vigente y la tabla identifica los campos sin registro. El Superadministrador puede cambiar el rol entre Administrador, Encargado y Estibador en cualquier negocio y asignar un Dueño confirmado mediante transferencia de titularidad.
 
 En Supabase local se comprobaron los cambios de rol sin membresía del Superadministrador, la transferencia con un solo titular, el rol del titular saliente, las asignaciones por revisar al pasar de Encargado a Estibador, las altas directas sin rol solicitado y el aislamiento entre negocios. La compilación de API y web pasó con Node.js 22.
+
+### Edición en Empleados y tablas adaptables
+
+La tabla de Empleados permite editar el rol y sus permisos desde la fila, vincular una cuenta confirmada desde el último renglón de cada página y abrir la confirmación de titularidad desde Rol vigente. Se conservan los controles de acceso de NestJS y los motivos registrados. Los listados operativos, catálogos, avisos e historiales usan tablas con encabezados semánticos y detalle desplegable en celular.
+
+Se comprobó por API en Supabase local la gestión por rol y la transferencia con cuentas de prueba. En navegador se verificaron la apertura de un viaje desde su tabla, la edición en fila, la confirmación de titularidad y el detalle y renglón de alta en un ancho de 390 px.
+
+### Viajes, saldos y expediente fiscal
+
+- **Viajes** abre Compras desde el listado o desde el expediente seleccionado. La cancelación del Estibador es directa en viajes elegibles sin remisión y pasa por solicitud en los demás casos. Las cancelaciones con movimientos conservan sus documentos, suspenden pagos y cobros y tienen revisión financiera con historial y respaldo vinculado.
+- **Cobranza** permite devolver y aplicar excedentes de productores y saldos a favor de clientes, de forma parcial o total. El historial identifica origen, destino y referencia. **Viajes** permite trasladar gastos aprobados y abonos al chofer a otro viaje activo del negocio. Para trasladar abonos debe coincidir el chofer.
+- **Administración** incluye catálogos de productores, fincas, choferes y vehículos y el reporte de operación y saldos con exportación CSV. Los catálogos se ofrecen desde apertura y captura de tickets.
+- **Evidencias adjuntas** admite fotos JPEG, PNG y WebP y PDF de hasta 4 MB en registros del viaje. **Expediente fiscal** conserva XML originales, controla UUID repetidos por negocio, vincula comprobantes y muestra diferencias de importes en MXN para conciliación asistida.
+
+En Supabase local se verificaron cancelación directa y por solicitud, rechazo y reenvío, aprobación, suspensión de movimientos, revisión con respaldo, aplicaciones y devoluciones, traslado parcial con rechazo de excesos, evidencia descargable, XML duplicado, conciliación y aislamiento entre negocios. En navegador se verificaron los dos accesos a Compras, el reporte por periodo y la vista de conciliación fiscal.
+
+## Pendientes de validación en navegador
+
+- Recorrer de principio a fin la preparación, emisión y descarga del PDF de la remisión estimada a la empresa. La emisión, el reemplazo y la descarga ya se probaron por API.
+- Capturar y resolver un lote de gastos como Encargado asignado. La resolución, el rechazo atómico de un lote desactualizado y el resultado del motivo común ya se probaron por API.
+- Confirmar la visualización de un ticket cancelado y otro activo con el mismo folio en el historial de sus respectivos viajes. La reutilización y el historial ya se verificaron por API.
+
+Consulta las reglas y los criterios de aceptación en el [análisis funcional](analisis-funcional.md).

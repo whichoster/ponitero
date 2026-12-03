@@ -1,5 +1,7 @@
 'use client';
 
+import { TablaRegistros } from './tabla-registros';
+
 import { fechaLocal } from './fecha-local';
 
 import { useEffect, useState, type FormEvent } from 'react';
@@ -154,11 +156,11 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro }: {
         <h4 id="titulo-saldos">Saldos por viaje</h4>
         {viajeFiltrado && <button type="button" className="secondary" onClick={limpiarFiltro}>Ver todos los viajes</button>}
         {viajesVisibles.length === 0 && <p>Los viajes aparecen cuando se confirma su recepción.</p>}
-        <ul>{viajesVisibles.map(viaje => <li key={viaje.id}>
-          {viaje.reference} · {viaje.customer} · Piña {pesos(viaje.saldo_producto ?? viaje.producto)}
-          {viaje.factura ? '' : ' por facturar'} · Flete {pesos(viaje.saldo_flete ?? viaje.flete)}
-          {viaje.remision || !Number(viaje.flete) ? '' : ' por solicitar'}
-        </li>)}</ul>
+        <TablaRegistros nombre="Saldos por viaje" compacta columnas={['Viaje',{ titulo:'Cliente',detalle:true },
+          { titulo:'Piña',numero:true },{ titulo:'Flete',numero:true }]}
+          filas={viajesVisibles.map(viaje=>({ id:viaje.id,celdas:[viaje.reference,viaje.customer,
+            pesos(viaje.saldo_producto ?? viaje.producto)+(viaje.factura ? '' : ' por facturar'),
+            pesos(viaje.saldo_flete ?? viaje.flete)+(viaje.remision || !Number(viaje.flete) ? '' : ' por solicitar')] }))} />
       </section>
       <section id="cobranza-documentos" hidden={seccion !== 'documentos'} aria-labelledby="titulo-documentos">
         <h4 id="titulo-documentos">Facturas y remisiones de flete</h4>
@@ -193,23 +195,26 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro }: {
           </form>
         </details>
 
-        {estado.documentos.map(doc => <details key={doc.id}>
-          <summary>{documentoNombre(doc)} · {doc.cliente} · {saldoMostrado(doc.saldo)}</summary>
-          <p>Importe {pesos(doc.total)} · Fecha {fecha(doc.fecha)} · Envío o solicitud {fecha(doc.fecha_envio)}</p>
+        <TablaRegistros nombre="Facturas y remisiones de flete" compacta columnas={['Documento',
+          { titulo:'Cliente',detalle:true },{ titulo:'Emisión',detalle:true },{ titulo:'Envío o solicitud',detalle:true },
+          { titulo:'Importe',numero:true,detalle:true },{ titulo:'Saldo',numero:true }]}
+          filas={estado.documentos.map(doc=>({ id:doc.id,celdas:[documentoNombre(doc),doc.cliente,fecha(doc.fecha),fecha(doc.fecha_envio),
+            pesos(doc.total),saldoMostrado(doc.saldo)],contenido:<>
           {Number(doc.adelanto_agrupado) > 0 && <p>Adelanto aplicado al total de la remisión {pesos(doc.adelanto_agrupado)}</p>}
           {doc.concepto === 'flete' && <button type="button" onClick={() => descargarRemision(doc)}>
             Descargar nota de remisión
           </button>}
-          <ul>{doc.lineas.map(linea => <li key={linea.viaje}>
-            {linea.referencia} · {pesos(linea.importe)} · {saldoMostrado(linea.saldo)}
-            {Number(linea.retencion) > 0 && <> · Retención {pesos(linea.retencion)}</>}
-          </li>)}</ul>
+          <TablaRegistros nombre="Viajes del documento" compacta columnas={['Viaje',{ titulo:'Importe',numero:true },
+            { titulo:'Retención',numero:true,detalle:true },{ titulo:'Saldo',numero:true }]}
+            filas={doc.lineas.map(linea=>({ id:linea.viaje,celdas:[linea.referencia,pesos(linea.importe),pesos(linea.retencion),saldoMostrado(linea.saldo)] }))}
+            total={['Total',pesos(doc.total),null,saldoMostrado(doc.saldo)]} />
           {doc.concepto === 'producto' && <AjustarFactura doc={doc} ocupado={ocupado} guardar={guardar} />}
           {!!doc.ajustes?.length && <details><summary>Historial de correcciones</summary>
-            <ul>{doc.ajustes.map(ajuste => <li key={ajuste.id}>{ajuste.fecha} · {ajuste.tipo.replaceAll('_',' ')}
-              {ajuste.referencia && ' · '+ajuste.referencia} · {ajuste.motivo}</li>)}</ul>
+            <TablaRegistros nombre="Correcciones de factura" compacta columnas={['Fecha','Tipo',
+              { titulo:'Respaldo',detalle:true },{ titulo:'Motivo',detalle:true }]}
+              filas={doc.ajustes.map(ajuste=>({ id:ajuste.id,celdas:[ajuste.fecha,ajuste.tipo.replaceAll('_',' '),ajuste.referencia,ajuste.motivo] }))} />
           </details>}
-        </details>)}
+          </> }))} />
       </section>
       <section id="cobranza-ingresos" hidden={seccion !== 'ingresos'} aria-labelledby="titulo-ingresos">
         <h4 id="titulo-ingresos">Depósitos y adelantos</h4>
@@ -232,16 +237,18 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro }: {
           </form>
         </details>
 
-        {estado.fondos.map(item => <details key={item.id}>
-          <summary>{item.tipo === 'deposito' ? 'Depósito' : 'Adelanto'} {item.referencia} · {item.cliente} · Disponible {pesos(item.saldo)}</summary>
-          <p>Importe {pesos(item.importe)}{item.temporada && <> · Temporada {item.temporada}</>}</p>
-          <ul>{estado.movimientos.filter(m => m.fondo === item.id).map(mov => {
-            const doc = estado.documentos.find(d => d.id === mov.documento);
-            const viaje = doc?.lineas.find(l => l.viaje === mov.viaje);
-            return <li key={mov.id}>{fecha(mov.fecha)} · {doc ? documentoNombre(doc) : 'Devolución'}
-              {viaje && <> · {viaje.referencia}</>} · {pesos(mov.importe)}</li>;
-          })}</ul>
-        </details>)}
+        <TablaRegistros nombre="Depósitos y adelantos registrados" compacta columnas={['Referencia','Tipo',
+          { titulo:'Cliente',detalle:true },{ titulo:'Temporada',detalle:true },{ titulo:'Importe',numero:true,detalle:true },
+          { titulo:'Disponible',numero:true }]}
+          filas={estado.fondos.map(item=>({ id:item.id,celdas:[item.referencia,item.tipo === 'deposito' ? 'Depósito' : 'Adelanto',
+            item.cliente,item.temporada,pesos(item.importe),pesos(item.saldo)],contenido:
+          <TablaRegistros nombre="Movimientos del fondo" compacta columnas={['Fecha','Documento',{ titulo:'Viaje',detalle:true },
+            { titulo:'Importe',numero:true }]} filas={estado.movimientos.filter(m=>m.fondo === item.id).map(mov=>{
+              const doc = estado.documentos.find(d=>d.id === mov.documento);
+              const viaje = doc?.lineas.find(l=>l.viaje === mov.viaje);
+              return { id:mov.id,celdas:[fecha(mov.fecha),doc ? documentoNombre(doc) : 'Devolución',viaje?.referencia,pesos(mov.importe)] };
+            })} />
+          }))} />
       </section>
       <section id="cobranza-aplicaciones" hidden={seccion !== 'aplicaciones'} aria-labelledby="titulo-aplicaciones">
         <h4 id="titulo-aplicaciones">Aplicaciones y devoluciones</h4>

@@ -1,5 +1,7 @@
 'use client';
 
+import { TablaRegistros } from './tabla-registros';
+
 import { useEffect, useState } from 'react';
 
 type Gasto = { concepto: string; ambito?: string; beneficiario?: string; importe?: number;
@@ -23,15 +25,20 @@ export function AvisosGastos({ cargar }: { cargar: () => Promise<Aviso[]> }) {
   return <section>
     <h4>Avisos de gastos a pagar</h4>
     {mensaje && <p role="status">{mensaje}</p>}
-    {avisos.map(({ ticket, datos, creado_en }) => <details key={ticket}>
-      <summary>{datos.folio} · Viaje {datos.reference} · {pesos.format(datos.total)} a pagar</summary>
-      <p>{datos.productor} · {datos.kg} kg · {new Date(creado_en).toLocaleString('es-MX',{ timeZone:'America/Mexico_City' })}</p>
-      <ul>{datos.filas.map((gasto, i) => <li key={i}>
-        {gasto.concepto}{gasto.ambito && ' · ' + gasto.ambito}{gasto.beneficiario && ' · ' + gasto.beneficiario}
-        {gasto.cantidad != null && gasto.tarifa_unitaria != null && ' · ' + gasto.cantidad + ' × ' + pesos.format(gasto.tarifa_unitaria)}
-        {gasto.kg != null && gasto.tarifa != null && ' · ' + gasto.kg + ' kg a ' + pesos.format(gasto.tarifa) + '/t'}
-        {gasto.importe != null && ' · ' + pesos.format(gasto.importe)} · {gasto.estado}
-      </li>)}</ul>
-    </details>)}
+    <TablaRegistros nombre="Avisos recibidos" compacta columnas={['Folio de compra','Viaje',
+      { titulo:'Productor',detalle:true },{ titulo:'Peso (kg)',numero:true,detalle:true },
+      { titulo:'Fecha',detalle:true },{ titulo:'A pagar',numero:true }]}
+      filas={avisos.map(({ ticket,datos,creado_en })=>({ id:ticket,celdas:[datos.folio,datos.reference,datos.productor,
+        datos.kg,new Date(creado_en).toLocaleString('es-MX',{ timeZone:'America/Mexico_City' }),pesos.format(datos.total)],
+        contenido:
+      <TablaRegistros nombre="Gastos del aviso" compacta
+        columnas={['Concepto',{ titulo:'Ámbito',detalle:true },{ titulo:'Beneficiario',detalle:true },
+          { titulo:'Cálculo',detalle:true },{ titulo:'Importe',numero:true },'Estado']}
+        filas={datos.filas.map((gasto,i)=>({ id:i,celdas:[gasto.concepto,gasto.ambito,gasto.beneficiario,
+          gasto.cantidad != null && gasto.tarifa_unitaria != null ? gasto.cantidad+' × '+pesos.format(gasto.tarifa_unitaria) :
+            gasto.kg != null && gasto.tarifa != null ? gasto.kg+' kg a '+pesos.format(gasto.tarifa)+'/t' : null,
+          gasto.importe != null ? pesos.format(gasto.importe) : null,<span className="estado-tabla" key="estado">{gasto.estado}</span>] }))}
+        total={['Total a pagar',null,null,null,pesos.format(datos.total)]} />
+      }))} />
   </section>;
 }

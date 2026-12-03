@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type postgres from 'postgres';
 import { z } from 'zod';
+import { cancelarViaje } from './cancelaciones';
 import { generarReporteCompra } from './reportes-compra';
 
 type Sql = postgres.TransactionSql;
@@ -90,13 +91,14 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
   const [resumen] = await sql`
     with base as (
       select t.customer, t.acuerdos, nullif(t.apertura->>'kg','') kg_previstos, t.acuerdos->>'fecha' fecha_viaje,
-        'C-' || case when t.consecutivo_compra<10 then '0' else '' end || t.consecutivo_compra folio_compra, t.cerrado_en, t.reasignado_en, t.cancelado_en, case when f.confirmado_en is not null then f.kg end kg_ticket,
+        'C-' || case when t.consecutivo_compra<10 then '0' else '' end || t.consecutivo_compra folio_compra, t.cerrado_en, t.reasignado_en, t.cancelado_en,t.revision_cancelacion, case when f.confirmado_en is not null then f.kg end kg_ticket,
         case when r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en then r.kg_correo end kg_correo,
         case when r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en then r.venta end venta,
         coalesce(c.kg,0) kg_comprados, coalesce(c.importe,0) costo_compra,
-        coalesce(g.total,0) gastos_aprobados, coalesce(g.pendientes,0) gastos_pendientes,
-        coalesce(a.total,0) abonos_chofer
+        coalesce(g.total,0)+coalesce(traslado.gasto,0) gastos_aprobados, coalesce(g.pendientes,0) gastos_pendientes,
+        coalesce(a.total,0)+coalesce(traslado.abono,0) abonos_chofer
       from campo.trips t
+      left join campo.resumen_traslados_viaje traslado on traslado.viaje=t.id
       left join campo.recepciones r on r.viaje=t.id
       left join campo.tickets_fabrica f on f.viaje=t.id
       cross join lateral (select sum(kg) kg,sum(importe) importe from campo.compras where viaje=t.id and cancelada_en is null) c
@@ -150,6 +152,9 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
       round(tope-reserva,2) tope_conservador, round((tope-reserva)*1000/kg,2) tope_por_tonelada
     from topes order by id`;
   const compras = await sql`select * from campo.compras where cancelada_en is null and viaje=${viaje} order by productor,finca,folio`;
+  const comprasCanceladas = await sql`select id,folio,productor,finca,variedad,kg,cancelada_en::text
+    from campo.compras where viaje=${viaje} and cancelada_en is not null
+    order by cancelada_en desc,id`;
   const remisiones = await sql`with proveedores as (
       select productor,sum(kg) kg,sum(importe) importe,sum(reserva) reserva, count(*) filter(where tarifa is null) precios_pendientes
       from campo.compras where cancelada_en is null and viaje=${viaje} group by productor
@@ -182,18 +187,18 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
         or (r.ambito='productor' and r.referencia=c.productor))
     where c.viaje=${viaje} and c.cancelada_en is null
     order by c.id,r.concepto,case r.ambito when 'viaje' then 1 when 'finca' then 2 else 3 end` : [];
-  return { resumen, planes, compras, remisiones, gastos, abonos, recepcion, entrega, ticketFabrica, tarifas, sugerencias };
+  return { resumen, planes, compras, comprasCanceladas, remisiones, gastos, abonos, recepcion, entrega, ticketFabrica, tarifas, sugerencias };
 }
 
 export async function registrarOperacion(
   sql: Sql, viaje: string, negocio: string, datos: z.infer<typeof operacion>, rol: string, actor: string,
 ) {
-  const [actual] = await sql`select customer,apertura,acuerdos,cerrado_en,reasignado_en,cancelado_en from campo.trips where id=${viaje} for update`;
+  const [actual] = await sql`select customer,apertura,acuerdos,cerrado_en,reasignado_en,cancelado_en,revision_cancelacion from campo.trips where id=${viaje} for update`;
   if (datos.accion === 'compra' && datos.claveCaptura) {
     const [guardada] = await sql`select * from campo.compras where viaje=${viaje} and clave_captura=${datos.claveCaptura}`;
     if (guardada) return { nuevo:guardada, existente:true };
   }
-  if (actual.cancelado_en) throw new ConflictException('El viaje está cancelado.');
+  if (actual.cancelado_en && !(datos.accion === 'abono' && actual.revision_cancelacion === 'resuelta')) throw new ConflictException('El viaje está cancelado.');
   if (datos.accion === 'entrega') {
     const [existente] = await sql`select viaje,negocio,folio,fecha::text,kg,datos_salida from campo.remisiones_entrega where viaje=${viaje}`;
     if (existente) return { entrega: existente, existente: true };
@@ -207,6 +212,7 @@ export async function registrarOperacion(
   }
   switch (datos.accion) {
     case 'cancelarViaje':
+      return cancelarViaje(sql,viaje,rol,actor,datos.motivo);
     case 'cancelarCompra': {
       const [bloqueo] = await sql`select
         (exists(select 1 from campo.remisiones_entrega where viaje=${viaje})
@@ -216,10 +222,6 @@ export async function registrarOperacion(
         exists(select 1 from campo.lineas_cobro where viaje=${viaje}) cobro`;
       if (bloqueo.remision || bloqueo.revision || bloqueo.abono || bloqueo.cobro) {
         throw new ConflictException('El viaje tiene documentos, gastos revisados o movimientos de pago. Requiere una corrección administrativa.');
-      }
-      if (datos.accion === 'cancelarViaje') {
-        await sql`update campo.trips set cancelado_en=now() where id=${viaje}`;
-        return { viaje };
       }
       const [vinculado] = await sql`select 1 from campo.gastos where viaje=${viaje} and ticket=${datos.ticket}`;
       if (vinculado) throw new ConflictException('La compra tiene gastos vinculados. Revísalos antes de cancelarla.');
@@ -475,6 +477,11 @@ export async function registrarOperacion(
       return { previa: previa ?? null, nueva: datos };
     }
     case 'abono':
+      if (actual.cancelado_en) {
+        const {resumen}=await expediente(sql,viaje,false);
+        const [permitido]=await sql`select ${datos.importe}::numeric<=${resumen.saldo_chofer}::numeric valido`;
+        if (!permitido.valido) throw new ConflictException('El abono supera el saldo vigente del chofer.');
+      }
       await sql`insert into campo.abonos_chofer(viaje,fecha,importe,referencia)
         values(${viaje},${datos.fecha},${datos.importe},${datos.referencia})`;
       break;

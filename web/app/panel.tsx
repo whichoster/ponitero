@@ -1,5 +1,9 @@
 'use client';
 
+import { CancelarViaje, SolicitudesCancelacion, Traslados } from './gestion-viaje';
+import { Catalogos, Evidencias, Excedentes, ExpedienteFiscal, ReporteNegocio, type FichaOperativa } from './gestion-negocio';
+import { TablaRegistros } from './tabla-registros';
+
 import { usePathname, useRouter } from 'next/navigation';
 import { AvisosGastos, type Aviso } from './avisos-gastos';
 import { DatosFacturacion } from './facturacion';
@@ -24,6 +28,12 @@ type Details = {
   trips: { id: string; reference: string; customer: string; assigned: string[]; apertura: DatosApertura | null; can_open: boolean; vehicle: DatosApertura; vehicle_assigned: boolean; can_assign_vehicle: boolean; reasignado_en: string | null; cancelado_en: string | null; cerrado_en: string | null }[];
   members: { user_id: string; email: string; role: 'administrador' | 'encargado' | 'estibador'; can_manage_workers: boolean }[];
   history: { id: string; action: string; email: string; created_at: string; details: Record<string, string> }[];
+};
+const estadoViaje = (viaje: Details['trips'][number]) =>
+  viaje.cancelado_en ? 'Cancelado' : viaje.reasignado_en ? 'Reasignado' : viaje.cerrado_en ? 'Cerrado' : 'Abierto';
+const estadoSolicitud: Record<Details['requests'][number]['status'],string> = {
+  pendiente:'Pendiente de aprobación',devuelta:'Devuelta',cancelada:'Cancelada',
+  pendiente_correccion:'Pendiente de corrección',aprobada:'Aprobada',
 };
 const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -83,9 +93,31 @@ export default function Panel() {
   const encargados = details?.members.filter(item => ['encargado','estibador'].includes(item.role)) ?? [];
   const base = '/businesses/' + business?.id;
 
+  const consultarGestion = useCallback(<T,>(ruta:string,datos?:object) => request<T>(ruta,token,datos?'POST':'GET',datos),[token]);
+  const obtenerArchivo = useCallback(async(ruta:string)=>{
+    const respuesta=await fetch(api+ruta,{headers:{Authorization:'Bearer '+token}});
+    if(!respuesta.ok) throw Error('El archivo no está disponible.');
+    return respuesta.blob();
+  },[token]);
+  const [catalogoPorNegocio,setCatalogoPorNegocio]=useState<{ ruta:string;fichas:FichaOperativa[] }>();
+  const catalogoOperativo=catalogoPorNegocio?.ruta===base ? catalogoPorNegocio.fichas : [];
+  const [revisionVista,setRevisionVista]=useState(0);
+  useEffect(()=>{
+    let vigente=true;
+    if(business?.canOpen) consultarGestion<FichaOperativa[]>(base+'/catalogo-operativo')
+      .then(fichas=>{if(vigente) setCatalogoPorNegocio({ruta:base,fichas:fichas.filter(f=>f.activo)});})
+      .catch(()=>{if(vigente) setCatalogoPorNegocio(undefined);});
+    else setCatalogoPorNegocio(undefined);
+    return ()=>{vigente=false;};
+  },[base,business?.canOpen,consultarGestion,apartado]);
+  async function refrescarViaje() {
+    if(business) await select(business);
+    setRevisionVista(n=>n+1);
+  }
+
   const rutaOperacion = base + '/trips/' + viaje + '/operation';
   const cargarAvisos = useCallback(() => request<Aviso[]>(base + '/avisos-gastos',token),[base,token]);
-  const cargarOperacion = useCallback(() => request<Expediente>(rutaOperacion, token), [rutaOperacion, token]);
+  const cargarOperacion = useCallback(() => request<Expediente>(rutaOperacion, token), [rutaOperacion, token, revisionVista]);
   const registrarOperacion = (datos: object) => request(rutaOperacion, token, 'POST', datos);
 
   const rutaCobranza = base + '/cobranza';
@@ -313,19 +345,6 @@ export default function Panel() {
     </section> : rutaEmpleados ? negocioEmpleados ? <Empleados
       key={negocioEmpleados.id} nombre={negocioEmpleados.name}
       consultar={consultarEmpleados}
-      abrirCompras={negocioEmpleados.canDelete ? () => {
-        if (!confirmarSalida()) return;
-        void run(async () => {
-          const contenido = await select(negocioEmpleados);
-          if (!contenido?.canManageTrips) throw new Error('Tu rol no puede administrar compras.');
-          setApartado('compras');
-          setViajeSeleccionado('');
-          setViaje(null);
-          setCaptura(null);
-          router.push('/?' + new URLSearchParams({ negocio: negocioEmpleados.id, apartado: 'compras' }));
-        });
-      } : undefined}
-
       volver={() => void run(async () => {
         await select(negocioEmpleados);
         setApartado('administracion');
@@ -398,7 +417,7 @@ export default function Panel() {
             </button>}
           </div>
           <p>{business.status}{details && ' · ' + details.role}</p>
-          {details && !details.canManageTrips && captura === 'nueva' && <Apertura titulo={details.canManageTrips ? 'Registrar viaje' : 'Enviar solicitud'}
+          {details && !details.canManageTrips && captura === 'nueva' && <Apertura catalogo={catalogoOperativo} titulo={details.canManageTrips ? 'Registrar viaje' : 'Enviar solicitud'}
             busy={busy} volver={() => setCaptura(null)}
             enviar={enviarApertura(base + (details.canManageTrips ? '/trips' : '/trip-requests'), 'POST')} />}
           {!business.canOpen && <p>El negocio requiere aprobación para habilitar la operación.</p>}
@@ -433,27 +452,37 @@ export default function Panel() {
             {!details.canManageTrips && <AvisosGastos cargar={cargarAvisos} />}
             <h3>Pendientes</h3>
             <h4>{details.canManageTrips ? 'Solicitudes por revisar' : 'Solicitudes por corregir'}</h4>
-            {details.requests.filter(item => details.canManageTrips ? item.status === 'pendiente' :
-              ['devuelta','pendiente_correccion'].includes(item.status)).map(item => <p key={item.id}>
-                <button type="button" className="secondary" onClick={() => {
-                  cambiarApartado('solicitudes');
-                  requestAnimationFrame(() => document.getElementById('solicitud-' + item.id)?.focus());
-                }}>{item.datos.reference} · {item.datos.customer}</button>
-              </p>)}
+            <TablaRegistros nombre="Solicitudes pendientes" columnas={['Folio','Cliente','Estado']}
+              filas={details.requests.filter(item => details.canManageTrips ? item.status === 'pendiente' :
+                ['devuelta','pendiente_correccion'].includes(item.status)).map(item=>({
+                  id:item.id,celdas:[item.datos.reference,item.datos.customer,<span className="estado-tabla" key="estado">{estadoSolicitud[item.status]}</span>],
+                  acciones:<button type="button" className="secondary" onClick={() => {
+                    cambiarApartado('solicitudes');
+                    requestAnimationFrame(() => {
+                      const registro = document.getElementById('solicitud-' + item.id);
+                      const control = document.getElementById('abrir-solicitud-' + item.id);
+                      if (control?.getAttribute('aria-expanded') === 'false') control.click();
+                      requestAnimationFrame(() => registro?.focus());
+                    });
+                  }}>Abrir solicitud</button>,
+                }))} />
             {!details.requests.some(item => details.canManageTrips ? item.status === 'pendiente' :
               ['devuelta','pendiente_correccion'].includes(item.status)) && <p>Sin solicitudes pendientes.</p>}
             <h4>{details.canManageTrips ? 'Viajes abiertos' : 'Mis viajes asignados'}</h4>
-            {details.trips.filter(item => !item.cerrado_en && !item.reasignado_en && !item.cancelado_en).map(item => <p key={item.id}>
-              <button type="button" className="secondary" onClick={() => cambiarApartado('viajes', item.id)}>
-                {item.reference} · {item.customer} · {item.can_open ? 'Ver expediente' : 'Apertura pendiente'}
-              </button>
-            </p>)}
+            <TablaRegistros nombre="Viajes abiertos" columnas={['Folio','Cliente','Estado']}
+              filas={details.trips.filter(item=>estadoViaje(item)==='Abierto').map(item=>({
+                id:item.id,celdas:[item.reference,item.customer,<span className="estado-tabla" key="estado">{item.can_open ? 'Abierto' : 'Apertura pendiente'}</span>],
+                acciones:<button type="button" className="secondary" onClick={()=>cambiarApartado('viajes',item.id)}>Abrir viaje</button>,
+              }))} />
             {!details.trips.some(item => !item.cerrado_en && !item.reasignado_en && !item.cancelado_en) && <p>Sin viajes abiertos.</p>}
             {details.canManageTrips && <button type="button" className="secondary"
               onClick={() => cambiarApartado('cobranza')}>Consultar saldos</button>}
           </section>}
-          {details?.canManageTrips && apartado === 'cobranza' &&
-            <Cobranza key={business.id} viajeFiltrado={viajeSeleccionado} limpiarFiltro={() => cambiarApartado('cobranza')} cargar={cargarCobranza} registrar={registrarCobranza} />}
+          {details?.canManageTrips && apartado === 'cobranza' && <>
+            <Excedentes ruta={base+'/saldos-operativos'} consultar={consultarGestion} cambio={async()=>setRevisionVista(n=>n+1)} />
+            <Cobranza key={business.id+':'+revisionVista} viajeFiltrado={viajeSeleccionado} limpiarFiltro={() => cambiarApartado('cobranza')}
+              cargar={cargarCobranza} registrar={registrarCobranza} />
+          </>}
           {details && apartado !== 'cobranza' && <>
             {apartado === 'compras' && !viajeSeleccionado && <>
               <h3>Comprar a productores</h3>
@@ -468,15 +497,22 @@ export default function Panel() {
             </>}
             {(apartado === 'viajes' || (apartado === 'compras' && viajeSeleccionado)) && <>
             <h3>{apartado === 'compras' ? 'Comprar a productores' : 'Viajes'}</h3>
+            {apartado === 'viajes' && details.canManageTrips && <button type="button" className="secondary" disabled={busy}
+              onClick={()=>cambiarApartado('compras',viajeSeleccionado)}>Comprar a productores</button>}
             {apartado === 'viajes' && details.canManageTrips && <>
-              {captura === 'nueva' ? <Apertura titulo="Registrar viaje" busy={busy} volver={() => setCaptura(null)}
+              {captura === 'nueva' ? <Apertura catalogo={catalogoOperativo} titulo="Registrar viaje" busy={busy} volver={() => setCaptura(null)}
                 enviar={enviarApertura(base + '/trips', 'POST')} /> :
                 <button type="button" disabled={busy} onClick={() => abrirCaptura('nueva')}>Registrar viaje</button>}
             </>}
             {!details.trips.length && <p>Aún no hay viajes disponibles.</p>}
-            {[...details.trips].sort((a,b) => Number(Boolean(a.cerrado_en || a.reasignado_en || a.cancelado_en)) -
-              Number(Boolean(b.cerrado_en || b.reasignado_en || b.cancelado_en)))
-              .filter(trip => !viajeSeleccionado || trip.id === viajeSeleccionado).map(trip => <article id={'viaje-' + trip.id} key={trip.id}>
+            {!viajeSeleccionado && <TablaRegistros nombre="Viajes del negocio"
+              columnas={['Folio','Cliente',{ titulo:'Vehículo',detalle:true },'Estado']}
+              filas={[...details.trips].sort((a,b)=>Number(estadoViaje(b)==='Abierto')-Number(estadoViaje(a)==='Abierto'))
+                .map(trip=>({ id:trip.id,celdas:[trip.reference,trip.customer,trip.vehicle.placas,
+                  <span className="estado-tabla" key="estado">{estadoViaje(trip)}</span>],
+                  acciones:<button type="button" className="secondary" disabled={busy}
+                    onClick={()=>cambiarApartado(apartado === 'compras' ? 'compras' : 'viajes',trip.id)}>Abrir viaje</button> }))} />}
+            {details.trips.filter(trip => trip.id === viajeSeleccionado).map(trip => <article id={'viaje-' + trip.id} key={trip.id}>
               <strong>{trip.reference}</strong> · {trip.customer} · {trip.cancelado_en ? 'Cancelado' : trip.reasignado_en ? 'Reasignado' : trip.cerrado_en ? 'Cerrado' : 'Abierto'}
               {viajeSeleccionado && !viaje && <p><Volver etiqueta={apartado === 'compras' ? 'Volver al selector de viajes' : 'Volver al listado de viajes'}
                 onClick={() => cambiarApartado(apartado === 'compras' ? 'compras' : 'viajes')} /></p>}
@@ -487,7 +523,7 @@ export default function Panel() {
                   cambiarApartado(apartado === 'compras' ? 'compras' : 'viajes', trip.id);
                 }}>Abrir expediente</button>}</p> :
                 details.canManageTrips && !trip.reasignado_en && !trip.cancelado_en ? captura === trip.id ?
-                  <Apertura key={trip.id} titulo="Guardar apertura" busy={busy} folioFijo vehiculoFijo={trip.vehicle_assigned}
+                  <Apertura catalogo={catalogoOperativo} key={trip.id} titulo="Guardar apertura" busy={busy} folioFijo vehiculoFijo={trip.vehicle_assigned}
                     inicial={{ reference: trip.reference, customer: trip.customer, ...trip.vehicle }} volver={() => setCaptura(null)}
                     enviar={enviarApertura(base + '/trips/' + trip.id + '/opening', 'PATCH')} />
                   : <p><button type="button" disabled={busy} onClick={() => abrirCaptura(trip.id)}>Completar apertura</button></p>
@@ -495,22 +531,21 @@ export default function Panel() {
               {trip.vehicle_assigned ? viaje !== trip.id && <details><summary>Vehículo · {trip.vehicle.placas}</summary>
                 <DatosDelViaje datos={trip.vehicle} />
               </details> : trip.can_assign_vehicle && captura !== trip.id && (captura === 'vehiculo-' + trip.id ?
-                <Apertura key={'vehiculo-' + trip.id} titulo="Asignar vehículo" soloVehiculo busy={busy}
+                <Apertura catalogo={catalogoOperativo} key={'vehiculo-' + trip.id} titulo="Asignar vehículo" soloVehiculo busy={busy}
                   inicial={trip.vehicle} volver={() => setCaptura(null)}
                   enviar={enviarApertura(base + '/trips/' + trip.id + '/vehicle', 'PATCH')} /> :
                 <p><button type="button" className="secondary" disabled={busy}
                   onClick={() => abrirCaptura('vehiculo-' + trip.id)}>Asignar vehículo</button></p>)}
-              {!trip.cerrado_en && !trip.reasignado_en && !trip.cancelado_en && <details>
-                <summary>Cancelar viaje</summary>
-                <form onSubmit={event => submit(event, datos => write(base + '/trips/' + trip.id + '/operation',
-                  { accion: 'cancelarViaje', motivo: datos.get('motivo') }))}>
-                  <p>El viaje dejará de aparecer entre los abiertos y se conservará en el historial.</p>
-                  <label>Motivo de cancelación<input name="motivo" required maxLength={200} /></label>
-                  <button disabled={busy}>Confirmar cancelación</button>
-                </form>
-              </details>}
+              <CancelarViaje key={trip.id} ruta={base+'/trips/'+trip.id+'/cancelacion'} consultar={consultarGestion}
+                cancelar={async motivo=>{
+                  await write(base+'/trips/'+trip.id+'/operation',{accion:'cancelarViaje',motivo});
+                  setRevisionVista(n=>n+1);
+                }} cambio={refrescarViaje} />
+              {details.canManageTrips && <Traslados ruta={base+'/trips/'+trip.id+'/traslados'} consultar={consultarGestion}
+                puedeTrasladar={Boolean(trip.cancelado_en)} actualizar={refrescarViaje} />}
+              {trip.can_open && <Evidencias ruta={base+'/trips/'+trip.id+'/evidencias'} consultar={consultarGestion} obtener={obtenerArchivo} />}
               {viaje === trip.id && <>
-                <Operacion key={apartado + ':' + trip.id} seccionInicial={apartado === 'compras' ? 'compras' : 'resumen'} aperturaViaje={trip.apertura} vehiculo={trip.vehicle}
+                <Operacion key={trip.id} catalogo={catalogoOperativo} seccionInicial={apartado === 'compras' ? 'compras' : 'resumen'} aperturaViaje={trip.apertura} vehiculo={trip.vehicle}
                   claveBorrador={`ponitero:ticket:${profile.email}:${business.id}:${trip.id}`}
                   facturacion={{ token, compras:base + '/trips/' + trip.id + '/remisiones-compra', cliente:trip.customer, catalogo:base + '/facturacion', ruta:base + '/trips/' + trip.id + '/remision' }}
                   abrirCobranza={() => cambiarApartado('cobranza', trip.id)} cargar={cargarOperacion} registrar={registrarOperacion} administra={details.canManageTrips}
@@ -536,23 +571,25 @@ export default function Panel() {
             </>}
             {apartado === 'solicitudes' && <>
             <h3>{details.canManageTrips ? 'Solicitudes de viaje' : 'Mis solicitudes'}</h3>
+            <SolicitudesCancelacion ruta={base+'/cancelaciones'} consultar={consultarGestion} abrir={id=>cambiarApartado('viajes',id)} />
             {!details.requests.length && <p>Aún no hay solicitudes.</p>}
-            {[...details.requests].sort((a,b) => Number(b.status === 'pendiente') - Number(a.status === 'pendiente')).map(solicitud => {
+            <TablaRegistros nombre="Solicitudes de viaje"
+              columnas={['Folio','Cliente','Estado',...(details.canManageTrips ? [{ titulo:'Solicitante',detalle:true }] : [])]}
+              filas={[...details.requests].sort((a,b)=>Number(b.status==='pendiente')-Number(a.status==='pendiente')).map(solicitud=>{
               const path = base + '/trip-requests/' + solicitud.id;
-              return <article key={solicitud.id} id={'solicitud-' + solicitud.id} tabIndex={-1}>
-                <strong>{solicitud.datos.reference}</strong> · {solicitud.datos.customer} · {
-                  solicitud.status === 'pendiente' ? 'Pendiente de aprobación' : solicitud.status === 'devuelta' ? 'Devuelta' : solicitud.status === 'cancelada' ? 'Cancelada' :
-                  solicitud.status === 'pendiente_correccion' ? 'Pendiente de corrección' : 'Aprobada'
-                }
-                {details.canManageTrips && <p>{solicitud.email}</p>}
+              return { id:solicitud.id,celdas:[solicitud.datos.reference,solicitud.datos.customer,
+                <span className="estado-tabla" key="estado">{estadoSolicitud[solicitud.status]}</span>,
+                ...(details.canManageTrips ? [solicitud.email] : [])],
+                etiqueta:'Abrir solicitud',controlId:'abrir-solicitud-'+solicitud.id,
+                contenido:<article id={'solicitud-'+solicitud.id} tabIndex={-1}>
                 {solicitud.reason && <p>Motivo {' · '}{solicitud.reason}</p>}
                 <details><summary>Ver datos de la solicitud</summary><DatosDelViaje datos={solicitud.datos} /></details>
                 {solicitud.source_trip_id && <ReferenciaViaje cargar={() => request(path + '/source', token)} />}
                 {solicitud.history && <details><summary>Historial de la solicitud</summary>
-                  <ul>{solicitud.history.map(entry => <li key={entry.id}>
-                    {entry.action.replaceAll('_', ' ')} · {entry.email} · {new Date(entry.created_at).toLocaleString('es-MX')}
-                    {entry.reason && ' · ' + entry.reason}
-                  </li>)}</ul>
+                  <TablaRegistros nombre="Historial de la solicitud" columnas={['Acción','Fecha',
+                    { titulo:'Actor',detalle:true },{ titulo:'Motivo',detalle:true }]}
+                    filas={solicitud.history.map(entry=>({ id:entry.id,celdas:[entry.action.replaceAll('_',' '),
+                      new Date(entry.created_at).toLocaleString('es-MX'),entry.email,entry.reason] }))} />
                 </details>}
                 {solicitud.trip_id && details.trips.some(trip => trip.id === solicitud.trip_id) &&
                   <p><button type="button" className="secondary" onClick={() => cambiarApartado('viajes', solicitud.trip_id!)}>
@@ -561,19 +598,22 @@ export default function Panel() {
                   key={solicitud.id + ':' + solicitud.version} inicial={solicitud.datos} puedeAprobar={solicitud.can_approve}
                   busy={busy} resolver={datos => run(() => write(path + '/review', { ...datos, version: solicitud.version }))} />}
                 {details.permisos?.solicitarViajes && ['encargado','estibador'].includes(details.role) && ['devuelta','pendiente_correccion'].includes(solicitud.status) && (
-                  captura === solicitud.id ? <Apertura key={solicitud.id} titulo="Reenviar solicitud" busy={busy}
+                  captura === solicitud.id ? <Apertura catalogo={catalogoOperativo} key={solicitud.id} titulo="Reenviar solicitud" busy={busy}
                     inicial={solicitud.datos} volver={() => setCaptura(null)} enviar={enviarApertura(path, 'PATCH')} /> :
                     <button type="button" disabled={busy} onClick={() => abrirCaptura(solicitud.id)}>Corregir solicitud</button>
                 )}
-              </article>;
-            })}
+              </article> };
+            })} />
             </>}
             {details.canManageTrips && apartado === 'administracion' && <>
+              <Catalogos ruta={base+'/catalogo-operativo'} consultar={consultarGestion} />
+              <ReporteNegocio ruta={base+'/reportes/operacion'} consultar={consultarGestion} />
+              <ExpedienteFiscal ruta={base+'/expediente-fiscal'} consultar={consultarGestion} obtener={obtenerArchivo} />
               <details><summary>Historial de actividad</summary>
-                <ul>{details.history.map(entry => <li key={entry.id}>
-                  {entry.action.replaceAll('_', ' ')} · {entry.email} · {new Date(entry.created_at).toLocaleString('es-MX')}
-                  {entry.details.reason && ' · ' + entry.details.reason}
-                </li>)}</ul>
+                <TablaRegistros nombre="Historial de actividad" columnas={['Acción','Fecha',
+                  { titulo:'Actor',detalle:true },{ titulo:'Motivo',detalle:true }]}
+                  filas={details.history.map(entry=>({ id:entry.id,celdas:[entry.action.replaceAll('_',' '),
+                    new Date(entry.created_at).toLocaleString('es-MX'),entry.email,entry.details.reason] }))} />
               </details>
             </>}
           </>}

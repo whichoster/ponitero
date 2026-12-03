@@ -1,5 +1,7 @@
 'use client';
 
+import { TablaRegistros } from './tabla-registros';
+
 import { useState } from 'react';
 import { Apertura, type DatosApertura } from './apertura';
 import { Volver } from './volver';
@@ -51,13 +53,16 @@ export function ReferenciaViaje({ cargar }: { cargar: () => Promise<Referencia> 
     <summary>Viaje original · referencia de solo lectura</summary>
     {cargando && <p>Cargando referencia…</p>}
     {error && <p role="alert">{error}</p>}
-    {datos && <ul>
-      <li>Folio original {datos.reference}</li>
-      {datos.compras.map((item, indice) => <li key={indice}>Ticket de finca {item.folio} · {item.finca} · {item.kg} kg</li>)}
-      {datos.ticket && <li>Ticket de fábrica {datos.ticket.folio} · {datos.ticket.fecha} · {datos.ticket.kg} kg</li>}
-      {datos.entrega && <li>Remisión {datos.entrega.folio} · {datos.entrega.fecha} · {datos.entrega.kg} kg</li>}
-      {datos.gastos?.map(item => <li key={item.id}>Gasto {item.concepto} · {item.beneficiario} · ${item.importe} MXN · {item.estado}</li>)}
-      {datos.abonos?.map(item => <li key={item.id}>Abono {item.referencia} · {item.fecha} · ${item.importe} MXN</li>)}
-    </ul>}
+    {datos && <>
+      <p>Folio original {datos.reference}</p>
+      <TablaRegistros nombre="Registros del viaje original" compacta columnas={['Tipo','Referencia',
+        { titulo:'Detalle',detalle:true },{ titulo:'Peso o importe',numero:true }]} filas={[
+        ...datos.compras.map((item,i)=>({ id:'compra-'+i,celdas:['Ticket de finca',item.folio,item.finca,item.kg+' kg'] })),
+        ...(datos.ticket ? [{ id:'planta',celdas:['Ticket de fábrica',datos.ticket.folio,datos.ticket.fecha,datos.ticket.kg+' kg'] }] : []),
+        ...(datos.entrega ? [{ id:'remision',celdas:['Remisión',datos.entrega.folio,datos.entrega.fecha,datos.entrega.kg+' kg'] }] : []),
+        ...(datos.gastos ?? []).map(item=>({ id:item.id,celdas:['Gasto',item.concepto,item.beneficiario+' · '+item.estado,'$'+item.importe+' MXN'] })),
+        ...(datos.abonos ?? []).map(item=>({ id:item.id,celdas:['Abono',item.referencia,item.fecha,'$'+item.importe+' MXN'] })),
+      ]} />
+    </>}
   </details>;
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { TablaRegistros } from './tabla-registros';
+
 import { useEffect, useState, type FormEvent } from 'react';
 import { solicitar } from './facturacion';
 import { fechaLocal } from './fecha-local';
@@ -10,10 +12,10 @@ type Documento = { id:string; productor:string; folio:string; fecha:string; vers
   datos:{ tickets:{ id:string; kg:string; importe:string; folio:string; finca:string; variedad:string }[] } };
 const pesos = new Intl.NumberFormat('es-MX',{ style:'currency',currency:'MXN' });
 
-export function RemisionesCompra({ ruta,token,grupos,tickets,soloLectura }: {
+export function RemisionesCompra({ ruta,token,grupos,tickets,soloLectura,permitePago }: {
   ruta:string; token:string; grupos:{ productor:string | null }[];
   tickets:{ id:string | null; productor:string | null; kg:string | null; peso_confirmado_en?:string | null; tarifa?:string | null }[];
-  soloLectura:boolean;
+  soloLectura:boolean; permitePago:boolean;
 }) {
   const [documentos,setDocumentos] = useState<Documento[]>();
   const [mensaje,setMensaje] = useState('');
@@ -70,10 +72,11 @@ export function RemisionesCompra({ ruta,token,grupos,tickets,soloLectura }: {
         {vigente && <>
           <p>Total {pesos.format(Number(vigente.total))} · Pagado {pesos.format(Number(vigente.pagado))}
             {' · '}Por pagar {pesos.format(Number(vigente.por_pagar))} · Por recuperar {pesos.format(Number(vigente.por_recuperar))}</p>
-          {vigente.pagos.length > 0 && <ul>{vigente.pagos.map(pago => <li key={pago.id}>
-            {pago.fecha} · {pago.referencia} · {pesos.format(Number(pago.importe))} · {pago.folio}
-            {pago.comprobante && ' · Comprobante '+pago.comprobante}</li>)}</ul>}
-          {!soloLectura && Number(vigente.por_pagar) > 0 && <details><summary>Registrar pago</summary>
+          <TablaRegistros nombre="Pagos al productor" compacta columnas={['Fecha','Referencia',{ titulo:'Importe',numero:true },
+            { titulo:'Folio',detalle:true },{ titulo:'Comprobante',detalle:true }]}
+            filas={vigente.pagos.map(pago=>({ id:pago.id,celdas:[pago.fecha,pago.referencia,pesos.format(Number(pago.importe)),pago.folio,pago.comprobante] }))}
+            total={['Pagado',null,pesos.format(Number(vigente.pagado))]} />
+          {permitePago && Number(vigente.por_pagar) > 0 && <details><summary>Registrar pago</summary>
             <form className="captura" onSubmit={event => void guardar(event,{ accion:'pagar',productor,documento:vigente.id })}>
               <label>Fecha<input name="fecha" type="date" defaultValue={fechaLocal()} required /></label>
               <label>Importe (MXN)<input name="importe" inputMode="decimal" required /></label>
@@ -91,9 +94,10 @@ export function RemisionesCompra({ ruta,token,grupos,tickets,soloLectura }: {
             <button disabled={ocupado}>{vigente ? 'Confirmar reemplazo' : 'Emitir remisión'}</button>
           </form>
         </details>}
-        {delProductor.map(doc => <p key={doc.id}>{doc.folio} · {doc.vigente ? 'Vigente' : 'Reemplazada'}
-          {doc.motivo && ' · '+doc.motivo}{' '}
-          <button type="button" className="secondary" onClick={() => void descargar(doc)}>Descargar PDF</button></p>)}
+        <TablaRegistros nombre="Versiones de la remisión" compacta columnas={['Folio','Estado',{ titulo:'Motivo',detalle:true },
+          { titulo:'Total',numero:true }]}
+          filas={delProductor.map(doc=>({ id:doc.id,celdas:[doc.folio,doc.vigente ? 'Vigente' : 'Reemplazada',doc.motivo,pesos.format(Number(doc.total))],
+            acciones:<button type="button" className="secondary" onClick={()=>void descargar(doc)}>Descargar PDF</button> }))} />
       </details>;
     })}
   </section>;

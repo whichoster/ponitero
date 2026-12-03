@@ -3,6 +3,7 @@ import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException,
   Delete, Get, Headers, HttpCode, Module, NotFoundException, Param, Patch, Post, Query as ParamQuery, StreamableFile, UnauthorizedException,
 } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { NestFactory } from '@nestjs/core';
 import { ApiBearerAuth, ApiBody, DocumentBuilder, SwaggerModule, type SchemaObject } from '@nestjs/swagger';
 import { createClient } from '@supabase/supabase-js';
@@ -12,6 +13,10 @@ import { apertura, acuerdosDeApertura, crearViaje, vehiculo, verificarPlacas } f
 import { expediente, operacion, registrarOperacion } from './operacion';
 import { borradorRemision, cargaRemision, fichaFacturacion, pdfRemision } from './facturacion';
 import { documentosCompra, guardarRemisionCompra, operacionRemisionCompra } from './remisiones-compra';
+import { antecedentesCancelacion, gestionCancelacion, registrarCancelacion, respaldosRevision } from './cancelaciones';
+import { guardarSaldo, guardarTraslado, moverSaldo, opcionesTraslado, saldosOperativos, trasladar } from './saldos-operativos';
+import { cargarXml, evidencia, expedienteFiscal, guardarEvidencia, guardarXml, relacionarXml, vincularXml } from './expediente-archivos';
+import { periodoReporte, reporteNegocio } from './reportes-negocio';
 import { cobro, estadoCobranza, registrarCobro } from './cobranza';
 
 function env(name: string) {
@@ -119,9 +124,10 @@ function gastosVisibles(gastos: postgres.Row[]) {
 
 function conflict(error: unknown): never {
   if (error instanceof postgres.PostgresError && error.code === '23505') {
-    if (error.constraint_name === 'compras_negocio_folio_key') {
-      throw new ConflictException('Ese Folio de compra ya está registrado en este negocio.');
+    if (['compras_negocio_folio_key','compras_negocio_folio_activo_key'].includes(error.constraint_name ?? '')) {
+      throw new ConflictException('Ese Folio de compra ya corresponde a un ticket activo de este negocio.');
     }
+    if (error.constraint_name === 'xml_fiscal_pkey') throw new ConflictException('Este UUID ya se encuentra en el expediente fiscal del negocio.');
     throw new ConflictException('Ya existe un registro con esos datos.');
   }
   throw error;
@@ -376,7 +382,10 @@ class CampoController {
         from campo.members m join auth.users u on u.id=m.user_id join campo.businesses b on b.id=m.business_id
         left join campo.solicitudes_acceso s on s.negocio=m.business_id and s.usuario=m.user_id
         where m.business_id=${businessId} order by lower(u.email),m.user_id limit 20 offset ${(actualPage - 1) * 20}`;
-      return { members, total: count.total, page: actualPage, superAdmin, canAdd: canManageWorkers, canAddAdmin: titular };
+      const [dueno] = superAdmin ? await sql`select u.email from campo.businesses b
+        join auth.users u on u.id=b.owner_id where b.id=${businessId}` : [];
+      return { members, total: count.total, page: actualPage, superAdmin, canAdd: canManageWorkers, canAddAdmin: titular,
+        titularActual:dueno?.email ?? null };
     });
   }
 
@@ -782,6 +791,61 @@ class CampoController {
     });
   }
 
+  @Get('businesses/:id/cancelaciones')
+  async consultarCancelaciones(@Headers('authorization') header:string,@Param('id') id:string) {
+    const user = await actor(header);
+    const negocio = parse(uuid,id);
+    return db.begin(async sql=>{
+      const {role}=await access(sql,negocio,user.id);
+      return sql`select s.id,s.viaje,t.reference,s.estado,s.motivo,s.motivo_resolucion,s.creada_en
+        from campo.solicitudes_cancelacion s join campo.trips t on t.id=s.viaje
+        where t.business_id=${negocio} and
+          (${!esOperativo(role)} or s.solicitante=${user.id} or (${role==='encargado'} and exists(
+            select 1 from campo.assignments a where a.trip_id=t.id and a.user_id=${user.id})))
+        order by s.creada_en desc`;
+    });
+  }
+
+  @Get('businesses/:id/trips/:tripId/cancelacion')
+  async estadoCancelacion(@Headers('authorization') header:string,@Param('id') id:string,@Param('tripId') tripId:string) {
+    const user=await actor(header), negocio=parse(uuid,id), viaje=parse(uuid,tripId);
+    return db.begin(async sql=>{
+      const {role}=await access(sql,negocio,user.id);
+      const actual=await this.verifyTrip(sql,negocio,viaje,user.id,role);
+      const [revision]=await sql`select revision_cancelacion from campo.trips where id=${viaje}`;
+      const solicita=role==='estibador' && await antecedentesCancelacion(sql,viaje);
+      const solicitudes=await sql`select id,estado,motivo,motivo_resolucion from campo.solicitudes_cancelacion
+        where viaje=${viaje} and (${role!=='estibador'} or solicitante=${user.id}) order by creada_en desc`;
+      const saldos=revision.revision_cancelacion && role!=='estibador' && actual.acuerdos ? await expediente(sql,viaje,false) : null;
+      const documentos=saldos ? await sql`select folio,por_pagar from campo.saldos_productor where viaje=${viaje}
+        order by folio` : [];
+      const saldosRevision=saldos ? { saldoChofer:saldos.resumen.saldo_chofer,saldoProducto:saldos.resumen.saldo_producto,
+        saldoFlete:saldos.resumen.saldo_flete,remision:saldos.entrega?.folio ?? null,documentos } : null;
+      const respaldos=revision.revision_cancelacion==='ajuste_solicitado' && !esOperativo(role)
+        ? await respaldosRevision(sql,viaje) : [];
+      const historial=revision.revision_cancelacion ? await sql`
+        select a.id,a.action accion,a.created_at fecha,a.details->'datos'->>'motivo' motivo,u.email
+        from campo.audit a join auth.users u on u.id=a.actor_id
+        where a.business_id=${negocio} and a.details->>'viaje'=${viaje} and (not a.privado_super or ${role==='superadministrador'})
+          and a.action in ('cancelacion_confirmarSaldos','cancelacion_solicitarAjuste','cancelacion_resolverAjuste') order by a.id desc` : [];
+      return { role,solicita,solicitudes,saldosRevision,respaldos,historial,revision:revision.revision_cancelacion,
+        abierto:!actual.cerrado_en&&!actual.cancelado_en&&!actual.reasignado_en };
+    });
+  }
+
+  @Post('businesses/:id/trips/:tripId/cancelacion')
+  async gestionarCancelacion(@Headers('authorization') header:string,@Param('id') id:string,
+    @Param('tripId') tripId:string,@Body() body:unknown) {
+    const user=await actor(header), negocio=parse(uuid,id), viaje=parse(uuid,tripId), datos=parse(gestionCancelacion,body);
+    return db.begin(async sql=>{
+      const {role}=await access(sql,negocio,user.id,false,true);
+      await this.verifyTrip(sql,negocio,viaje,user.id,role);
+      const resultado=await registrarCancelacion(sql,viaje,role,user.id,datos);
+      await audit(sql,negocio,user.id,'cancelacion_'+datos.accion,{viaje,datos,resultado});
+      return resultado;
+    }).catch(conflict);
+  }
+
   @Get('businesses/:id/trips/:tripId/operation')
   @ApiBearerAuth()
   async operation(@Headers('authorization') header: string, @Param('id') id: string, @Param('tripId') trip: string) {
@@ -804,6 +868,7 @@ class CampoController {
         gastos: permisos.revisarOperaciones ? result.gastos : gastosVisibles(result.gastos),
         resumen: { folio_compra: result.resumen.folio_compra, kg_pendientes: result.resumen.kg_pendientes,
           kg_comprados: result.resumen.kg_comprados, acuerdos: Boolean(result.resumen.acuerdos), cerrado_en: result.resumen.cerrado_en, reasignado_en: result.resumen.reasignado_en, cancelado_en: result.resumen.cancelado_en },
+        comprasCanceladas: result.comprasCanceladas,
         compras: result.compras.map(({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, tarifa }) =>
           ({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version,
             precio_pendiente: tarifa == null })),
@@ -826,6 +891,182 @@ class CampoController {
         where a.destinatario=${user.id} and t.business_id=${negocio}
         order by r.creado_en desc limit 100`;
     });
+  }
+
+  @Get('businesses/:id/reportes/operacion')
+  async informeOperacion(@Headers('authorization') header:string,@Param('id') id:string,@ParamQuery() filtro:unknown) {
+    const user=await actor(header),negocio=parse(uuid,id),periodo=parse(periodoReporte,filtro);
+    return db.begin(async sql=>{
+      await access(sql,negocio,user.id,true);
+      return reporteNegocio(sql,negocio,periodo);
+    });
+  }
+
+  @Get('businesses/:id/saldos-operativos')
+  async leerExcedentes(@Headers('authorization') header:string,@Param('id') id:string) {
+    const user=await actor(header),negocio=parse(uuid,id);
+    return db.begin(async sql=>{
+      await access(sql,negocio,user.id,true);
+      return saldosOperativos(sql,negocio);
+    });
+  }
+
+  @Post('businesses/:id/saldos-operativos')
+  async moverExcedente(@Headers('authorization') header:string,@Param('id') id:string,@Body() body:unknown) {
+    const user=await actor(header),negocio=parse(uuid,id),datos=parse(moverSaldo,body);
+    return db.begin(async sql=>{
+      await access(sql,negocio,user.id,true,true);
+      const resultado=await guardarSaldo(sql,negocio,datos);
+      await audit(sql,negocio,user.id,'mover_excedente',{datos,resultado});
+      return resultado;
+    }).catch(conflict);
+  }
+
+  @Get('businesses/:id/trips/:tripId/traslados')
+  async leerTraslados(@Headers('authorization') header:string,@Param('id') id:string,@Param('tripId') tripId:string) {
+    const user=await actor(header),negocio=parse(uuid,id),viaje=parse(uuid,tripId);
+    return db.begin(async sql=>{
+      const {role}=await access(sql,negocio,user.id,true);
+      await this.verifyTrip(sql,negocio,viaje,user.id,role);
+      return opcionesTraslado(sql,negocio,viaje);
+    });
+  }
+
+  @Post('businesses/:id/trips/:tripId/traslados')
+  async trasladarMovimiento(@Headers('authorization') header:string,@Param('id') id:string,@Param('tripId') tripId:string,@Body() body:unknown) {
+    const user=await actor(header),negocio=parse(uuid,id),viaje=parse(uuid,tripId);
+    const datos=parse(trasladar,{ ...(body as object),origen:viaje });
+    return db.begin(async sql=>{
+      await access(sql,negocio,user.id,true,true);
+      const resultado=await guardarTraslado(sql,negocio,datos);
+      await audit(sql,negocio,user.id,'trasladar_movimiento',{datos,resultado});
+      return resultado;
+    }).catch(conflict);
+  }
+
+  @Get('businesses/:id/catalogo-operativo')
+  async leerCatalogo(@Headers('authorization') header:string,@Param('id') id:string) {
+    const user=await actor(header),negocio=parse(uuid,id);
+    return db.begin(async sql=>{
+      const {role}=await access(sql,negocio,user.id);
+      return sql`select id,tipo,nombre,datos,activo from campo.catalogo_operativo
+        where negocio=${negocio} and (activo or ${!esOperativo(role)}) order by tipo,nombre`;
+    });
+  }
+
+  @Post('businesses/:id/catalogo-operativo')
+  async guardarCatalogo(@Headers('authorization') header:string,@Param('id') id:string,@Body() body:unknown) {
+    const user=await actor(header),negocio=parse(uuid,id);
+    const entrada=parse(z.object({ id:uuid.optional(),tipo:z.enum(['productor','finca','chofer','vehiculo']),
+      nombre:z.string().trim().min(1).max(100),activo:z.boolean(),
+      datos:z.object({ tipoVehiculo:z.string().trim().max(100).optional(),tara:z.string().regex(/^\d{1,9}(\.\d{1,3})?$/).optional(),
+        canastos:z.string().regex(/^\d{1,9}$/).optional(),productor:uuid.optional() }) }),body);
+    const {tipo,activo,datos}=entrada;
+    const nombre=tipo==='vehiculo' ? entrada.nombre.toUpperCase() : entrada.nombre;
+    return db.begin(async sql=>{
+      await access(sql,negocio,user.id,true,true);
+      if (datos.productor && (tipo!=='finca' || !(await sql`select 1 from campo.catalogo_operativo
+        where negocio=${negocio} and id=${datos.productor} and tipo='productor'`).length)) {
+        throw new BadRequestException('Selecciona un productor de este negocio.');
+      }
+      const [fila]=entrada.id ? await sql`update campo.catalogo_operativo set nombre=${nombre},datos=${sql.json(datos)},activo=${activo}
+        where negocio=${negocio} and id=${entrada.id} and tipo=${tipo} returning id`
+        : await sql`insert into campo.catalogo_operativo(negocio,tipo,nombre,datos,activo)
+          values(${negocio},${tipo},${nombre},${sql.json(datos)},${activo}) returning id`;
+      if (!fila) throw new NotFoundException('Ficha no encontrada.');
+      await audit(sql,negocio,user.id,'guardar_catalogo',{id:fila.id,tipo,nombre,activo});
+      return fila;
+    }).catch(conflict);
+  }
+
+  @Get('businesses/:id/trips/:tripId/evidencias')
+  async leerEvidencias(@Headers('authorization') header:string,@Param('id') id:string,@Param('tripId') tripId:string) {
+    const user=await actor(header),negocio=parse(uuid,id),viaje=parse(uuid,tripId);
+    return db.begin(async sql=>{
+      const {role,permisos}=await access(sql,negocio,user.id);
+      await this.verifyTrip(sql,negocio,viaje,user.id,role);
+      const admin=!esOperativo(role);
+      const visibles=admin ? ['compra','planta','gasto','pago_productor','abono','cobro'] : ['compra','gasto'];
+      const archivos=await sql`select id,tipo,registro,nombre,mime,creada_en from campo.evidencias_operativas where viaje=${viaje}
+        and tipo=any(${visibles}::text[]) order by creada_en desc`;
+      const destinos=await sql`select 'compra' tipo,id,folio etiqueta from campo.compras
+        where viaje=${viaje} and (${admin} or ${permisos.capturarTickets}) and cancelada_en is null
+        union all select 'gasto',id,concepto||' · '||beneficiario from campo.gastos where viaje=${viaje} and (${admin} or ${permisos.capturarGastos})
+        union all select 'planta',viaje,folio from campo.tickets_fabrica where viaje=${viaje} and ${admin}
+        union all select 'pago_productor',p.id,p.referencia from campo.pagos_productor p
+          join campo.documentos_compra d on d.id=p.documento where d.viaje=${viaje} and ${admin}
+        union all select 'abono',id,referencia from campo.abonos_chofer where viaje=${viaje} and ${admin}
+        union all select 'cobro',m.id,m.referencia from campo.movimientos_cobro m
+          where ${admin} and (m.viaje=${viaje} or (m.viaje is null and exists(
+            select 1 from campo.lineas_cobro l where l.documento=m.documento and l.viaje=${viaje})))`;
+      return { archivos,destinos };
+    });
+  }
+
+  @Post('businesses/:id/trips/:tripId/evidencias')
+  async adjuntarEvidencia(@Headers('authorization') header:string,@Param('id') id:string,
+    @Param('tripId') tripId:string,@Body() body:unknown) {
+    const user=await actor(header),negocio=parse(uuid,id),viaje=parse(uuid,tripId),datos=parse(evidencia,body);
+    return db.begin(async sql=>{
+      const {role,permisos}=await access(sql,negocio,user.id);
+      await this.verifyTrip(sql,negocio,viaje,user.id,role);
+      if (esOperativo(role) && !(datos.tipo==='compra' ? permisos.capturarTickets : datos.tipo==='gasto' && permisos.capturarGastos)) {
+        throw new ForbiddenException('Tu rol no puede adjuntar evidencia a este registro.');
+      }
+      const resultado=await guardarEvidencia(sql,negocio,viaje,user.id,datos);
+      await audit(sql,negocio,user.id,'adjuntar_evidencia',{viaje,registro:datos.registro,id:resultado.id});
+      return resultado;
+    });
+  }
+
+  @Get('businesses/:id/trips/:tripId/evidencias/:archivo')
+  async descargarEvidencia(@Headers('authorization') header:string,@Param('id') id:string,
+    @Param('tripId') tripId:string,@Param('archivo') archivo:string) {
+    const user=await actor(header),negocio=parse(uuid,id),viaje=parse(uuid,tripId),idArchivo=parse(uuid,archivo);
+    const fila=await db.begin(async sql=>{
+      const {role}=await access(sql,negocio,user.id);
+      await this.verifyTrip(sql,negocio,viaje,user.id,role);
+      const [dato]=await sql`select archivo,mime from campo.evidencias_operativas where negocio=${negocio} and viaje=${viaje} and id=${idArchivo}
+        and (${!esOperativo(role)} or tipo in ('compra','gasto'))`;
+      if (!dato) throw new NotFoundException('Evidencia no encontrada.');
+      return dato;
+    });
+    return new StreamableFile(fila.archivo,{type:fila.mime,disposition:'attachment'});
+  }
+
+  @Get('businesses/:id/expediente-fiscal')
+  async leerFiscal(@Headers('authorization') header:string,@Param('id') id:string) {
+    const user=await actor(header),negocio=parse(uuid,id);
+    return db.begin(async sql=>{
+      await access(sql,negocio,user.id,true);
+      return expedienteFiscal(sql,negocio);
+    });
+  }
+
+  @Post('businesses/:id/expediente-fiscal')
+  async guardarFiscal(@Headers('authorization') header:string,@Param('id') id:string,@Body() body:unknown) {
+    const user=await actor(header),negocio=parse(uuid,id);
+    const datos=parse(z.discriminatedUnion('accion',[
+      cargarXml.extend({accion:z.literal('cargar')}),vincularXml.extend({accion:z.literal('vincular')}),
+    ]),body);
+    return db.begin(async sql=>{
+      await access(sql,negocio,user.id,true,true);
+      const resultado=datos.accion==='cargar' ? await guardarXml(sql,negocio,user.id,datos) : await relacionarXml(sql,negocio,user.id,datos);
+      await audit(sql,negocio,user.id,'xml_'+datos.accion,datos.accion==='cargar' ? {nombre:datos.nombre,resultado} : datos);
+      return resultado;
+    }).catch(conflict);
+  }
+
+  @Get('businesses/:id/expediente-fiscal/:uuid/xml')
+  async descargarFiscal(@Headers('authorization') header:string,@Param('id') id:string,@Param('uuid') uuidFiscal:string) {
+    const user=await actor(header),negocio=parse(uuid,id),cfdi=parse(uuid,uuidFiscal);
+    const archivo=await db.begin(async sql=>{
+      await access(sql,negocio,user.id,true);
+      const [fila]=await sql`select archivo from campo.xml_fiscal where negocio=${negocio} and uuid=${cfdi}`;
+      if (!fila) throw new NotFoundException('XML no encontrado.');
+      return fila.archivo as Buffer;
+    });
+    return new StreamableFile(archivo,{type:'application/xml',disposition:'attachment'});
   }
 
   @Get('businesses/:id/facturacion')
@@ -1032,7 +1273,7 @@ class CampoController {
     const viaje = parse(uuid, trip);
     const datos = parse(operacion, body);
     return db.begin(async sql => {
-      const { role, permisos } = await access(sql, negocio, user.id);
+      const { role, permisos } = await access(sql, negocio, user.id, false, datos.accion === 'cancelarViaje');
       if (esOperativo(role)) {
         const permitido = datos.accion === 'compra' ? permisos.capturarTickets
           : datos.accion === 'confirmarCompra' || datos.accion === 'aprobarPrecioCompra' || ['resolverGasto','resolverLoteGastos'].includes(datos.accion) ? permisos.revisarOperaciones
@@ -1090,7 +1331,8 @@ class CampoController {
 class CampoModule {}
 
 async function bootstrap() {
-  const app = await NestFactory.create(CampoModule);
+  const app = await NestFactory.create<NestExpressApplication>(CampoModule);
+  app.useBodyParser('json',{limit:'6mb'});
   app.enableCors({ origin: (process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(',') });
   app.enableShutdownHooks();
   SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app,

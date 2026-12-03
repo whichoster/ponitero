@@ -3,7 +3,8 @@
 import { fechaLocal } from './fecha-local';
 
 import { Volver } from './volver';
-import { useState, type FormEvent } from 'react';
+import type { FichaOperativa } from './gestion-negocio';
+import { useId, useState, type FormEvent } from 'react';
 
 const campos = [
   ['folioOrigen', 'Folio del ticket (opcional)'], ['customer', 'Cliente'], ['producto', 'Producto'],
@@ -27,7 +28,7 @@ export function DatosDelViaje({ datos }: { datos: DatosApertura }) {
   </div>)}</dl>;
 }
 
-export function Apertura({ titulo, inicial, busy, enviar, volver, folioFijo, soloVehiculo, vehiculoFijo, motivo }: {
+export function Apertura({ titulo, inicial, busy, enviar, volver, folioFijo, soloVehiculo, vehiculoFijo, motivo,catalogo = [] }: {
   titulo: string;
   inicial?: DatosApertura;
   busy: boolean;
@@ -37,7 +38,9 @@ export function Apertura({ titulo, inicial, busy, enviar, volver, folioFijo, sol
   soloVehiculo?: boolean;
   vehiculoFijo?: boolean;
   motivo?: boolean;
+  catalogo?: FichaOperativa[];
 }) {
+  const id=useId();
   const [paso, setPaso] = useState(0);
   const [datos, setDatos] = useState<DatosApertura>(() => ({
     ...inicial,
@@ -54,19 +57,26 @@ export function Apertura({ titulo, inicial, busy, enviar, volver, folioFijo, sol
     {(soloVehiculo ? campos.slice(7, 12) : paso === 0 ? campos.slice(0, 7) : campos.slice(vehiculoFijo ? 12 : 7)).map(([nombre, etiqueta, tipo]) => {
       const value = datos[nombre] ?? '';
       const actualizar = (valor: string) => {
-        setDatos(anterior => ({ ...anterior, [nombre]: valor }));
+        const ficha=nombre==='placas' ? catalogo.find(f=>f.tipo==='vehiculo' && f.nombre===valor) : undefined;
+        setDatos(anterior => ({ ...anterior,[nombre]:valor,...(ficha && {
+          vehiculo:ficha.datos.tipoVehiculo || anterior.vehiculo,tara:ficha.datos.tara ?? anterior.tara,
+          canastos:ficha.datos.canastos ?? anterior.canastos,
+        }) }));
+
         setDirty(true);
       };
       return <label key={nombre}>{etiqueta}
         {nombre === 'vehiculo' ? <select required value={value} onChange={event => actualizar(event.target.value)}>
           <option value="">Selecciona un tipo</option>
           {['Torton','Rabón','Camioneta','Jaula'].map(opcion => <option key={opcion}>{opcion}</option>)}
-        </select> : <input type={tipo ?? 'text'} value={value} maxLength={nombre === 'folioOrigen' ? 50 : 100}
+        </select> : <input list={nombre==='chofer' || nombre==='placas' ? id+nombre : undefined} type={tipo ?? 'text'} value={value} maxLength={nombre === 'folioOrigen' ? 50 : 100}
           minLength={nombre === 'customer' ? 2 : undefined}
           readOnly={folioFijo && nombre === 'customer'}
           required={nombre !== 'folioOrigen' && nombre !== 'canastos' && nombre !== 'tara' && nombre !== 'fleteCliente'}
           inputMode={nombre === 'canastos' ? 'numeric' : ['kg','compraSugerida','tara','fleteChofer','fleteCliente'].includes(nombre) ? 'decimal' : undefined}
           onChange={event => actualizar(event.target.value)} />}
+        {(nombre==='chofer' || nombre==='placas') && <datalist id={id+nombre}>{catalogo
+          .filter(f=>f.tipo===(nombre==='chofer' ? 'chofer' : 'vehiculo')).map(f=><option key={f.id} value={f.nombre} />)}</datalist>}
       </label>;
     })}
     {paso === 1 && motivo && <label>Motivo de devolución<input name="reason" minLength={3} maxLength={300}

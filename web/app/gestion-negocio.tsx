@@ -185,7 +185,7 @@ export function Evidencias({ruta,consultar,obtener}: {ruta:string;consultar:Cons
 }
 
 type FiscalEstado={destinos:Destino[];archivos:{uuid:string;nombre:string;datos:{total:string;moneda:string;emisor:string;receptor:string};
-  registrado:string|null;diferencia:string|null;registros:{tipo:string;registro:string;etiqueta:string;importe:string}[]}[]};
+  registrado:string|null;diferencia:string|null;kg_xml?:string|null;kg_planta?:string|null;diferencia_kg?:string|null;cotejoPeso?:string;registros:{tipo:string;registro:string;etiqueta:string;importe:string}[]}[]};
 export function ExpedienteFiscal({ruta,consultar,obtener}: {ruta:string;consultar:Consulta;obtener:Descarga}) {
   const {datos,mensaje,setMensaje,recargar}=useConsulta<FiscalEstado>(consultar,ruta);
   const {guardar,ocupado}=useGuardar(ruta,consultar,recargar,setMensaje);
@@ -196,11 +196,14 @@ export function ExpedienteFiscal({ruta,consultar,obtener}: {ruta:string;consulta
       <button disabled={ocupado}>Cargar XML</button>
     </form>
     <TablaRegistros nombre="Conciliación de CFDI" compacta columnas={['UUID',{titulo:'Emisor',detalle:true},{titulo:'Receptor',detalle:true},
-      {titulo:'Total XML',numero:true},{titulo:'Importe registrado',numero:true,detalle:true},{titulo:'Diferencia',numero:true}]}
+      {titulo:'Total XML',numero:true},{titulo:'Importe registrado',numero:true,detalle:true},{titulo:'Diferencia',numero:true},'Cotejo de peso']}
       filas={(datos?.archivos ?? []).map(a=>({id:a.uuid,celdas:[a.uuid,a.datos.emisor,a.datos.receptor,
-        a.datos.total+' '+a.datos.moneda,pesos(a.registrado),a.diferencia==null ? 'Pendiente de cotejo' : pesos(a.diferencia)],
+        a.datos.total+' '+a.datos.moneda,pesos(a.registrado),a.diferencia==null ? 'Pendiente de cotejo' : pesos(a.diferencia),a.cotejoPeso ?? '—'],
         acciones:<button type="button" className="secondary" onClick={()=>void bajar(ruta+'/'+a.uuid+'/xml',a.nombre,obtener,setMensaje)}>XML</button>,
         contenido:<>
+          {a.cotejoPeso && <TablaRegistros nombre="Peso facturado y de planta" compacta columnas={['Fuente',{titulo:'Peso (kg)',numero:true}]}
+            filas={[['CFDI',a.kg_xml],['Tickets confirmados de planta',a.kg_planta],['Diferencia',a.diferencia_kg]]
+              .map(([fuente,kg])=>({id:fuente!,celdas:[fuente,kg == null ? 'Pendiente' : Number(kg).toLocaleString('es-MX',{maximumFractionDigits:6})]}))} />}
           <TablaRegistros nombre="Registros vinculados" compacta columnas={['Tipo','Registro',{titulo:'Importe',numero:true}]}
             filas={a.registros.map(r=>({id:r.tipo+r.registro,celdas:[etiquetas[r.tipo],r.etiqueta,pesos(r.importe)]}))} />
           {!!datos?.destinos.length && <form className="captura" onSubmit={e=>void guardar(e,f=>{

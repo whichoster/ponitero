@@ -4,34 +4,41 @@ import { TablaRegistros } from './tabla-registros';
 
 import { useState } from 'react';
 import { Apertura, type DatosApertura } from './apertura';
+import type { FichaOperativa } from './gestion-negocio';
 import { Volver } from './volver';
 
-export function RevisionSolicitud({ inicial, puedeAprobar, busy, resolver }: {
-  inicial: DatosApertura; puedeAprobar: boolean; busy: boolean;
-  resolver: (payload: object) => Promise<void>;
+export function RevisionSolicitud({ inicial,puedeAprobar,puedeTomar,encargado,busy,catalogo,resolver }: {
+  inicial:DatosApertura; puedeAprobar:boolean; puedeTomar:boolean; encargado:boolean; busy:boolean;
+  catalogo:FichaOperativa[]; resolver:(payload:object)=>Promise<void>;
 }) {
-  const [accion, setAccion] = useState<'aprobar' | 'devolver' | 'cancelar'>();
-  if (accion === 'aprobar' || accion === 'devolver') return <Apertura
-    key={accion} inicial={inicial} motivo={accion === 'devolver'} busy={busy}
-    titulo={accion === 'aprobar' ? 'Aprobar y asignar viaje' : 'Devolver solicitud'}
-    volver={() => setAccion(undefined)}
-    enviar={(event, datos) => void resolver({ action: accion, datos, reason: new FormData(event.currentTarget).get('reason') })} />;
-  if (accion === 'cancelar') return <form onSubmit={event => {
+  const [accion,setAccion]=useState<'aprobar'|'editar'|'devolver'|'cancelar'>();
+  if (accion && accion!=='cancelar') return <Apertura key={accion} inicial={inicial} catalogo={catalogo}
+    motivo={accion==='devolver'} busy={busy} titulo={accion==='aprobar' ? 'Aprobar viaje' : accion==='editar' ? 'Guardar cambios' : 'Devolver solicitud'}
+    camposExtra={accion==='aprobar' && encargado && puedeTomar &&
+      <label className="casilla"><input type="checkbox" name="asignarme" />Asignarme como Encargado del viaje</label>}
+    volver={()=>setAccion(undefined)}
+    enviar={(event,datos)=>{
+      const form=new FormData(event.currentTarget);
+      void resolver({action:accion,datos,...(accion==='aprobar' && {asignarme:form.has('asignarme')}),
+        ...(accion==='devolver' && {reason:form.get('reason')})});
+    }} />;
+  if (accion==='cancelar') return <form onSubmit={event=>{
     event.preventDefault();
-    const reason = new FormData(event.currentTarget).get('reason');
-    void resolver({ action: 'cancelar', reason, confirm: true });
+    void resolver({action:'cancelar',reason:new FormData(event.currentTarget).get('reason'),confirm:true});
   }}>
     <p>La solicitud quedará cerrada para edición y aprobación.</p>
     <label>Motivo de cancelación<input name="reason" minLength={3} maxLength={300} required /></label>
-    <div className="acciones"><Volver disabled={busy} onClick={() => {
-      if (window.confirm('¿Quieres salir de la cancelación?')) setAccion(undefined);
-    }} /><button disabled={busy}>Confirmar cancelación</button></div>
+    <div className="acciones"><Volver disabled={busy} onClick={()=>setAccion(undefined)} />
+      <button disabled={busy}>Confirmar cancelación</button></div>
   </form>;
   return <div className="acciones">
-    {puedeAprobar && <button disabled={busy} onClick={() => setAccion('aprobar')}>Revisar y aprobar</button>}
-    {!puedeAprobar && <p>La cuenta solicitante ya no está activa como encargado.</p>}
-    <button disabled={busy} className="secondary" onClick={() => setAccion('devolver')}>Revisar y devolver</button>
-    <button disabled={busy} className="secondary" onClick={() => setAccion('cancelar')}>Cancelar solicitud</button>
+    {puedeAprobar ? <button type="button" disabled={busy} onClick={()=>setAccion('aprobar')}>Revisar y aprobar</button> :
+      <p>La cuenta solicitante ya no tiene una membresía operativa.</p>}
+    <button type="button" disabled={busy} className="secondary" onClick={()=>setAccion('editar')}>Editar datos</button>
+    {puedeTomar && <button type="button" disabled={busy} className="secondary"
+      onClick={()=>void resolver({action:'tomar'})}>Asignarme como Encargado</button>}
+    <button type="button" disabled={busy} className="secondary" onClick={()=>setAccion('devolver')}>Revisar y devolver</button>
+    {!encargado && <button type="button" disabled={busy} className="secondary" onClick={()=>setAccion('cancelar')}>Cancelar solicitud</button>}
   </div>;
 }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { descargarNota } from './notas-emitidas';
 import { TablaRegistros } from './tabla-registros';
 
 import { fechaLocal } from './fecha-local';
@@ -63,28 +64,6 @@ function AjustarFactura({ doc,ocupado,guardar }: {
   </details>;
 }
 
-function descargarRemision(documento: Documento) {
-  const contenido = [
-    'ponitero · Remisión de flete',
-    'Folio: ' + documento.referencia,
-    'Cliente: ' + documento.cliente,
-    'Fecha: ' + fecha(documento.fecha),
-    'Fecha de solicitud: ' + fecha(documento.fecha_envio),
-    '',
-    ...documento.lineas.map(linea => linea.referencia + ' · ' + pesos(linea.importe)),
-    '',
-    'Importe total: ' + pesos(documento.total),
-    'Adelanto aplicado: ' + pesos(documento.adelanto_agrupado),
-    'Saldo de la solicitud: ' + pesos(documento.saldo),
-  ].join('\n');
-  const url = URL.createObjectURL(new Blob([contenido], { type: 'text/plain;charset=utf-8' }));
-  const enlace = document.createElement('a');
-  enlace.href = url;
-  enlace.download = 'remision-flete-' + documento.referencia.replace(/[^a-z0-9_-]/gi, '-') + '.txt';
-  enlace.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 function DatosMovimiento({ referencia = 'Referencia' }: { referencia?: string }) {
   return <>
     <label>{referencia}<input name="referencia" required maxLength={200} /></label>
@@ -92,10 +71,11 @@ function DatosMovimiento({ referencia = 'Referencia' }: { referencia?: string })
   </>;
 }
 
-export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro }: {
+export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,ruta,obtener }: {
   viajeFiltrado: string;
   limpiarFiltro: () => void;
   cargar: () => Promise<EstadoCobranza>;
+  ruta:string; obtener:(ruta:string)=>Promise<Blob>;
   registrar: (datos: object) => Promise<unknown>;
 }) {
   const [estado, setEstado] = useState<EstadoCobranza>();
@@ -201,7 +181,8 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro }: {
           filas={estado.documentos.map(doc=>({ id:doc.id,celdas:[documentoNombre(doc),doc.cliente,fecha(doc.fecha),fecha(doc.fecha_envio),
             pesos(doc.total),saldoMostrado(doc.saldo)],contenido:<>
           {Number(doc.adelanto_agrupado) > 0 && <p>Adelanto aplicado al total de la remisión {pesos(doc.adelanto_agrupado)}</p>}
-          {doc.concepto === 'flete' && <button type="button" onClick={() => descargarRemision(doc)}>
+          {doc.concepto === 'flete' && <button type="button" onClick={()=>void descargarNota(obtener,ruta+'/'+doc.id+'/nota','remision-flete-'+doc.referencia+'.txt')
+            .catch(()=>setMensaje('No se pudo descargar la nota de flete.'))}>
             Descargar nota de remisión
           </button>}
           <TablaRegistros nombre="Viajes del documento" compacta columnas={['Viaje',{ titulo:'Importe',numero:true },

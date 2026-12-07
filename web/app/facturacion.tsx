@@ -23,7 +23,7 @@ type Nota = Record<typeof camposNota[number][0] | 'anotaciones' | 'emisorId' | '
   { emisor: Fiscal; cliente: Fiscal };
 type Documento = { folio: string; tiene_pdf: boolean };
 type Estado = { borrador: Nota | null; emitida: (Documento & { fiscal: Nota | null; facturada: boolean }) | null;
-  cargas: { variedad: string; kg: string }[]; historial: (Documento & { reemplazo: string; motivo: string })[] };
+  cargas: { variedad: string; kg: string }[] };
 const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const fiscalVacio = { alias:'', razon:'', rfc:'', domicilio:'', ciudad:'', estado:'', cp:'' };
 const mensajeDe = (error: unknown) => error instanceof Error ? error.message : 'No se pudo completar la operación.';
@@ -168,16 +168,7 @@ export function PrepararRemision({ ruta, catalogo, token, cliente:clienteViaje, 
     finally { setOcupado(false); }
   }
 
-  async function consultar(documento: Documento) {
-    setMensaje('');
-    try {
-      const archivo = await solicitar<Blob>(ruta + '/' + encodeURIComponent(documento.folio) + '/pdf',token);
-      setPdf(URL.createObjectURL(archivo));
-    } catch (error) { setMensaje(mensajeDe(error)); }
-  }
-
   return <section>
-    {estado?.emitida?.tiene_pdf && <button type="button" className="secondary" onClick={() => void consultar(estado.emitida!)}>Ver PDF vigente</button>}
     {estado?.emitida?.facturada && <p>La remisión respalda una factura. Las correcciones se registran en Cobranza.</p>}
     {!nota && estado && ((estado.emitida?.fiscal && !estado.emitida.facturada) || (!estado.emitida && puedePreparar)) &&
       <button type="button" onClick={iniciar}>{estado.emitida ? 'Reemplazar remisión' : 'Preparar remisión'}</button>}
@@ -221,11 +212,6 @@ export function PrepararRemision({ ruta, catalogo, token, cliente:clienteViaje, 
         <button className="secondary" type="button" onClick={() => { setNota(undefined); setPdf(''); setModificando(false); }}>Cerrar</button>
       </div>
     </form>}
-    {!!estado?.historial.length && <details><summary>Historial de remisiones</summary>
-      <TablaRegistros nombre="Historial de remisiones" compacta columnas={['Folio','Reemplazada por',{ titulo:'Motivo',detalle:true }]}
-        filas={estado.historial.map(doc=>({ id:doc.folio,celdas:[doc.folio,doc.reemplazo,doc.motivo],
-          acciones:doc.tiene_pdf && <button type="button" className="secondary" onClick={()=>void consultar(doc)}>Ver PDF</button> }))} />
-    </details>}
     {pdf && <><p><a href={pdf} download="remision.pdf">Descargar PDF</a></p>
       <iframe title="PDF de la remisión" src={pdf} style={{ width:'100%', height:'65vh', border:0 }} /></>}
     {mensaje && <p role="status">{mensaje}</p>}

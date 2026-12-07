@@ -60,6 +60,15 @@ export async function guardarEvidencia(sql:Sql,negocio:string,viaje:string,actor
 }
 
 const parser=new XMLParser({ ignoreAttributes:false,removeNSPrefix:true,processEntities:false,parseAttributeValue:false,attributeNamePrefix:'@' });
+function partidasPeso(comprobante: any) {
+  const conceptos = [comprobante?.Conceptos?.Concepto].flat();
+  const partida = z.object({ '@ClaveUnidad':z.enum(['KGM','TNE']), '@Cantidad':z.string().regex(/^\d{1,14}(\.\d{1,6})?$/) });
+  const resultado = z.array(partida).min(1).safeParse(conceptos);
+  return resultado.success && comprobante?.['@TipoDeComprobante']==='I'
+    ? resultado.data.map(item => ({ cantidad:item['@Cantidad'], factor:item['@ClaveUnidad']==='TNE' ? 1000 : 1 }))
+    : null;
+}
+
 const datosXml=z.object({ uuid:z.uuid(), total:z.string().regex(/^\d{1,14}(\.\d{1,6})?$/),
   moneda:z.string().max(8),emisor:z.string().max(20),receptor:z.string().max(20),tipo:z.string().max(4),fecha:z.string().max(24) });
 export async function guardarXml(sql:Sql,negocio:string,actor:string,entrada:z.infer<typeof cargarXml>) {
@@ -75,7 +84,7 @@ export async function guardarXml(sql:Sql,negocio:string,actor:string,entrada:z.i
     fecha:comprobante?.['@Fecha'],emisor:comprobante?.Emisor?.['@Rfc'],receptor:comprobante?.Receptor?.['@Rfc'] });
   if (!parseado.success) throw new BadRequestException('El CFDI requiere timbre y datos fiscales legibles.');
   await sql`insert into campo.xml_fiscal(negocio,uuid,nombre,datos,archivo,actor)
-    values(${negocio},${parseado.data.uuid},${entrada.nombre},${sql.json(parseado.data)},${contenido},${actor})`;
+    values(${negocio},${parseado.data.uuid},${entrada.nombre},${sql.json({...parseado.data,partidasPeso:partidasPeso(comprobante)})},${contenido},${actor})`;
   return { uuid:parseado.data.uuid };
 }
 
@@ -110,6 +119,24 @@ export async function expedienteFiscal(sql:Sql,negocio:string) {
     const [total]=await sql`select sum(importe)::text registrado,
       case when ${a.datos.moneda}='MXN' then round(${a.datos.total}::numeric-sum(importe),2)::text end diferencia
       from jsonb_to_recordset(${sql.json(baseFiscal.map(v=>({importe:v.importe})))}::jsonb) r(importe numeric)`;
-    return { ...a,registros,...total };
+    const facturas = baseFiscal.filter(v => v.tipo==='factura').map(v => v.registro);
+    if (!facturas.length) return { ...a,registros,...total };
+    let partidas = a.datos.partidasPeso;
+    if (partidas === undefined) {
+      const [original] = await sql`select archivo from campo.xml_fiscal where negocio=${negocio} and uuid=${a.uuid}`;
+      if (original) partidas = partidasPeso(parser.parse(original.archivo.toString('utf8')).Comprobante);
+    }
+    const [peso] = await sql`with xml as (
+        select sum(cantidad*factor) kg from jsonb_to_recordset(${sql.json(partidas ?? [])}::jsonb)
+          p(cantidad numeric,factor numeric)
+      ), planta as (
+        select case when count(*)=count(f.confirmado_en) then sum(f.kg) end kg
+        from campo.lineas_cobro l left join campo.tickets_fabrica f on f.viaje=l.viaje
+        where l.negocio=${negocio} and l.documento=any(${facturas}::uuid[]) and l.concepto='producto'
+      )
+      select xml.kg::text kg_xml,planta.kg::text kg_planta,(xml.kg-planta.kg)::text diferencia_kg from xml cross join planta`;
+    const cotejoPeso = peso.diferencia_kg==null ? 'Pendiente de cotejo' :
+      Number(peso.diferencia_kg)===0 ? 'Peso conciliado' : 'Diferencia pendiente de conciliación';
+    return { ...a,registros,...total,...peso,cotejoPeso };
   })) };
 }

@@ -66,8 +66,11 @@ const removalInput = z.object({ reason: reasonInput });
 const deletionInput = removalInput.extend({ confirm: z.literal(true) });
 const bulkRemoval = removalInput.extend({ userIds: z.array(uuid).min(1).refine(ids => new Set(ids).size === ids.length) });
 const revisionBase = z.object({ version: z.number().int().positive() });
+const solicitudViaje = apertura.extend({ encargadoId:uuid.nullable().optional() });
 const reviewInput = z.discriminatedUnion('action', [
-  revisionBase.extend({ action: z.literal('aprobar'), datos: apertura.optional() }),
+  revisionBase.extend({ action:z.literal('editar'),datos:apertura }),
+  revisionBase.extend({ action:z.literal('tomar') }),
+  revisionBase.extend({ action: z.literal('aprobar'), datos: apertura.optional(), asignarme:z.boolean().optional() }),
   revisionBase.extend({ action: z.literal('devolver'), reason: reasonInput, datos: apertura.optional() }),
   revisionBase.extend({ action: z.literal('cancelar'), reason: reasonInput, confirm: z.literal(true) }),
 ]);
@@ -118,8 +121,8 @@ async function access(sql: Query, businessId: string, userId: string, write: boo
 }
 
 function gastosVisibles(gastos: postgres.Row[]) {
-  return gastos.map(({ id, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa_unitaria, motivo_resolucion }) =>
-    ({ id, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa_unitaria, motivo_resolucion }));
+  return gastos.map(({ id, ticket, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa_unitaria, motivo_resolucion }) =>
+    ({ id, ticket, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa_unitaria, motivo_resolucion }));
 }
 
 function conflict(error: unknown): never {
@@ -323,6 +326,7 @@ class CampoController {
     return db.begin(async sql => {
       const { role, canManageWorkers, permisos } = await access(sql, businessId, user.id);
       const canManageTrips = !esOperativo(role);
+      const revisarSolicitudes = role==='encargado' && permisos.revisarOperaciones;
       const trips = await sql`select t.id,t.reference,t.customer, case when ${canManageTrips} then t.apertura end apertura,
         (t.acuerdos is not null) as can_open,
         coalesce(t.apertura ? 'vehiculo', false) as vehicle_assigned, t.reasignado_en, t.cerrado_en, t.cancelado_en,
@@ -344,7 +348,12 @@ class CampoController {
       const history = canManageTrips ? await sql`select a.id,a.action,a.details,a.created_at,u.email
         from campo.audit a join auth.users u on u.id=a.actor_id
         where a.business_id=${businessId} and (not a.privado_super or ${role === 'superadministrador'}) order by a.id desc limit 50` : [];
-      const requests = await sql`select r.id,r.datos,r.status,r.reason,r.trip_id,r.version,r.source_trip_id,u.email,
+      const requests = await sql`select r.id,r.datos,r.status,r.reason,r.trip_id,r.version,r.source_trip_id,u.email,r.encargado_id,
+          (select coalesce(nullif(a.raw_user_meta_data->>'nombre',''),a.email) from auth.users a where a.id=r.encargado_id) encargado_nombre,
+          r.requester_id=${user.id} es_solicitante,
+          r.status='pendiente' and (${canManageTrips} or (${revisarSolicitudes} and
+            (r.encargado_id is null or r.encargado_id=${user.id}))) puede_revisar,
+          r.status='pendiente' and ${revisarSolicitudes} and r.encargado_id is null puede_tomar,
           (select json_agg(json_build_object('id',a.id,'action',a.action,'created_at',a.created_at,
             'email',actor.email,'reason',a.details->>'reason') order by a.id)
             from campo.audit a join auth.users actor on actor.id=a.actor_id
@@ -353,9 +362,14 @@ class CampoController {
           exists(select 1 from campo.members m where m.business_id=r.business_id
             and m.user_id=r.requester_id and m.role in ('encargado','estibador')) as can_approve
         from campo.trip_requests r join auth.users u on u.id=r.requester_id
-        where r.business_id=${businessId} and (${canManageTrips} or r.requester_id=${user.id})
+        where r.business_id=${businessId} and (${canManageTrips} or r.requester_id=${user.id}
+          or (${revisarSolicitudes} and (r.encargado_id=${user.id} or (r.encargado_id is null and r.status='pendiente'))))
         order by r.created_at desc`;
-      return { role, canManageTrips, canManageWorkers, permisos, trips, members, history, requests };
+      const encargadosSolicitudes = permisos.solicitarViajes && esOperativo(role) ? await sql`
+        select m.user_id,coalesce(nullif(u.raw_user_meta_data->>'nombre',''),u.email) nombre
+        from campo.members m join auth.users u on u.id=m.user_id
+        where m.business_id=${businessId} and m.role='encargado' and m.revisar_operaciones order by nombre` : [];
+      return { encargadosSolicitudes,role, canManageTrips, canManageWorkers, permisos, trips, members, history, requests };
     });
   }
 
@@ -653,36 +667,44 @@ class CampoController {
 
   @Post('businesses/:id/trip-requests')
   @ApiBearerAuth()
-  @input(apertura)
+  @input(solicitudViaje)
   async requestTrip(@Headers('authorization') header: string, @Param('id') id: string, @Body() body: unknown) {
     const user = await actor(header);
     const businessId = parse(uuid, id);
-    const datos = parse(apertura, body);
+    const { encargadoId,...datos } = parse(solicitudViaje, body);
     return db.begin(async sql => {
       const { role, permisos } = await access(sql, businessId, user.id);
       if (!esOperativo(role) || !permisos.solicitarViajes) throw new ForbiddenException('Solo los encargados pueden solicitar viajes.');
+      if (encargadoId && !(await sql`select 1 from campo.members where business_id=${businessId}
+        and user_id=${encargadoId} and role='encargado' and revisar_operaciones`).length) {
+        throw new BadRequestException('Selecciona un Encargado autorizado de este negocio.');
+      }
       await verificarPlacas(sql, businessId, datos.placas);
-      const [request] = await sql`insert into campo.trip_requests (business_id,requester_id,datos)
-        values (${businessId},${user.id},${sql.json(datos)}) returning id,status`;
-      await audit(sql, businessId, user.id, 'envio_solicitud_viaje', { requestId: request.id, datos });
+      const [request] = await sql`insert into campo.trip_requests (business_id,requester_id,datos,encargado_id)
+        values (${businessId},${user.id},${sql.json(datos)},${encargadoId ?? null}) returning id,status`;
+      await audit(sql, businessId, user.id, 'envio_solicitud_viaje', { requestId: request.id, encargadoId:encargadoId ?? null, datos });
       return request;
     });
   }
 
   @Patch('businesses/:id/trip-requests/:requestId')
   @ApiBearerAuth()
-  @input(apertura)
+  @input(solicitudViaje)
   async resubmitTrip(@Headers('authorization') header: string, @Param('id') id: string,
     @Param('requestId') request: string, @Body() body: unknown) {
     const user = await actor(header);
     const businessId = parse(uuid, id);
     const requestId = parse(uuid, request);
-    const datos = parse(apertura, body);
+    const { encargadoId,...datos } = parse(solicitudViaje, body);
     return db.begin(async sql => {
       const { role, permisos } = await access(sql, businessId, user.id);
       if (!esOperativo(role) || !permisos.solicitarViajes) throw new ForbiddenException('Solo el encargado puede reenviar su solicitud.');
+      if (encargadoId && !(await sql`select 1 from campo.members where business_id=${businessId}
+        and user_id=${encargadoId} and role='encargado' and revisar_operaciones`).length) {
+        throw new BadRequestException('Selecciona un Encargado autorizado de este negocio.');
+      }
       await verificarPlacas(sql, businessId, datos.placas);
-      const [updated] = await sql`update campo.trip_requests set datos=${sql.json(datos)},status='pendiente',reason=null,version=version+1
+      const [updated] = await sql`update campo.trip_requests set datos=${sql.json(datos)},encargado_id=case when ${encargadoId!==undefined} then ${encargadoId ?? null} else encargado_id end,status='pendiente',reason=null,version=version+1
         where id=${requestId} and business_id=${businessId} and requester_id=${user.id}
           and status in ('devuelta','pendiente_correccion') returning id,status`;
       if (!updated) throw new ConflictException('La solicitud no está disponible para correcciones.');
@@ -701,12 +723,27 @@ class CampoController {
     const requestId = parse(uuid, request);
     const review = parse(reviewInput, body);
     return db.begin(async sql => {
-      await access(sql, businessId, user.id, true, true);
+      const {role,permisos}=await access(sql,businessId,user.id,false,true);
+      const encargado=role==='encargado' && permisos.revisarOperaciones;
+      if (esOperativo(role) && !encargado) throw new ForbiddenException('Tu rol no puede revisar solicitudes de viaje.');
+      if (encargado && review.action==='cancelar') throw new ForbiddenException('La cancelación de solicitudes corresponde a Administración.');
       const [current] = await sql`select * from campo.trip_requests
         where business_id=${businessId} and id=${requestId} for update`;
-      if (!current) throw new NotFoundException('Solicitud no encontrada.');
+      if (!current || (encargado && current.encargado_id && current.encargado_id!==user.id)) throw new NotFoundException('Solicitud no encontrada.');
       if (current.version !== review.version) throw new ConflictException('La solicitud cambió. Recarga la versión vigente.');
       if (current.status !== 'pendiente') throw new ConflictException('La solicitud ya fue revisada.');
+      if (review.action==='tomar') {
+        if (!encargado || current.encargado_id) throw new ConflictException('La solicitud ya tiene Encargado o tu rol no puede tomarla.');
+        await sql`update campo.trip_requests set encargado_id=${user.id},version=version+1 where id=${requestId}`;
+        await audit(sql,businessId,user.id,'asignacion_solicitud_viaje',{requestId,encargado:user.id});
+        return { status:current.status };
+      }
+      if (review.action==='editar') {
+        await verificarPlacas(sql,businessId,review.datos.placas);
+        await sql`update campo.trip_requests set datos=${sql.json(review.datos)},version=version+1 where id=${requestId}`;
+        await audit(sql,businessId,user.id,'edicion_solicitud_viaje',{requestId,previo:current.datos,datos:review.datos});
+        return { status:current.status };
+      }
       const datos = review.action === 'cancelar' ? current.datos : review.datos ?? current.datos;
       if (review.action !== 'aprobar') {
         const status = review.action === 'devolver' ? 'devuelta' : 'cancelada';
@@ -720,11 +757,16 @@ class CampoController {
       const [worker] = await sql`select user_id from campo.members where business_id=${businessId}
         and user_id=${current.requester_id} and role in ('encargado','estibador')`;
       if (!worker) throw new ConflictException('La cuenta solicitante ya no está activa como encargado.');
-      const trip = await crearViaje(sql, businessId, parse(apertura, datos));
+      if (review.asignarme && !encargado) throw new ForbiddenException('Solo un Encargado puede asignarse como responsable.');
+      const responsable = review.asignarme ? user.id : current.encargado_id;
+      const [vigente] = responsable ? await sql`select user_id from campo.members where business_id=${businessId}
+        and user_id=${responsable} and role='encargado' and revisar_operaciones` : [];
+      const trip = await crearViaje(sql,businessId,parse(apertura,datos));
       await sql`insert into campo.assignments (business_id,trip_id,user_id)
-        values (${businessId},${trip.id},${worker.user_id})`;
-      await sql`update campo.trip_requests set status='aprobada',trip_id=${trip.id},datos=${sql.json(datos)},version=version+1 where id=${requestId}`;
-      await audit(sql, businessId, user.id, 'aprobacion_solicitud_viaje', { requestId, tripId: trip.id, previo: current.datos, datos });
+        select ${businessId},${trip.id},a from unnest(${[...new Set([worker.user_id,...(vigente ? [vigente.user_id] : [])])]}::uuid[]) a`;
+      await sql`update campo.trip_requests set status='aprobada',trip_id=${trip.id},datos=${sql.json(datos)},
+        encargado_id=${vigente?.user_id ?? null},version=version+1 where id=${requestId}`;
+      await audit(sql, businessId, user.id, 'aprobacion_solicitud_viaje', { requestId, tripId: trip.id, previo: current.datos, datos, encargado:vigente?.user_id ?? null });
       return { status: 'aprobada', tripId: trip.id };
     }).catch(conflict);
   }
@@ -776,15 +818,19 @@ class CampoController {
     const negocio = parse(uuid, id);
     const requestId = parse(uuid, request);
     return db.begin(async sql => {
-      const { role } = await access(sql, negocio, user.id);
+      const { role,permisos } = await access(sql, negocio, user.id);
       const [source] = await sql`select t.id,t.reference from campo.trip_requests r
         join campo.trips t on t.business_id=r.business_id and t.id=r.source_trip_id
-        where r.id=${requestId} and r.business_id=${negocio} and (${!esOperativo(role)} or r.requester_id=${user.id})`;
+        where r.id=${requestId} and r.business_id=${negocio} and (${!esOperativo(role)} or r.requester_id=${user.id}
+          or (${role==='encargado' && permisos.revisarOperaciones} and (r.encargado_id=${user.id}
+            or (r.encargado_id is null and r.status='pendiente'))))`;
       if (!source) throw new NotFoundException('El viaje de origen no está disponible.');
       const data = await expediente(sql, source.id, false);
       return { reference: source.reference,
         compras: data.compras.map(({ folio, finca, kg }) => ({ folio, finca, kg })),
-        ticket: data.ticketFabrica, entrega: data.entrega,
+        ticket: data.ticketFabrica,
+        entrega: esOperativo(role) && data.entrega
+          ? {folio:data.entrega.folio,fecha:data.entrega.fecha,kg:data.entrega.kg} : data.entrega,
         gastos: esOperativo(role) ? gastosVisibles(data.gastos) : data.gastos,
         ...(!esOperativo(role) && { abonos: data.abonos }),
       };
@@ -861,8 +907,13 @@ class CampoController {
         join auth.users u on u.id=a.user_id where a.trip_id=${viaje}
         order by u.email, a.user_id limit 1`;
       const beneficiario = esOperativo(role) ? user.email ?? '' : asignado?.email ?? '';
+      const borradoresGasto = await sql`select id,fecha::text,beneficiario,concepto,tarifa
+        from campo.borradores_gasto where viaje=${viaje} and actor=${user.id} order by concepto`;
+      const correccionesGasto = esOperativo(role) ? [] : await sql`select c.* from campo.correcciones_gasto c
+        join campo.gastos g on g.id=c.gasto where g.viaje=${viaje} order by c.propuesto_en desc`;
       return esOperativo(role) ? {
         beneficiario,
+        borradoresGasto,
         permisos,
         sugerencias: result.sugerencias,
         gastos: permisos.revisarOperaciones ? result.gastos : gastosVisibles(result.gastos),
@@ -872,7 +923,7 @@ class CampoController {
         compras: result.compras.map(({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, tarifa }) =>
           ({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version,
             precio_pendiente: tarifa == null })),
-      } : { ...result, beneficiario };
+      } : { ...result, beneficiario, borradoresGasto, correccionesGasto };
     });
   }
 
@@ -1099,6 +1150,48 @@ class CampoController {
     }).catch(conflict);
   }
 
+  @Get('businesses/:id/trips/:tripId/notas')
+  async notasEmitidas(@Headers('authorization') header:string,@Param('id') id:string,@Param('tripId') tripId:string) {
+    const user=await actor(header),negocio=parse(uuid,id),viaje=parse(uuid,tripId);
+    return db.begin(async sql=>{
+      const {role}=await access(sql,negocio,user.id,true);
+      await this.verifyTrip(sql,negocio,viaje,user.id,role);
+      return sql`select 'entrega' tipo,folio id,folio,fecha::text,case when datos_salida is null then 'Histórica' else 'Vigente' end estado,pdf is not null archivo,null::text motivo
+        from campo.remisiones_entrega where viaje=${viaje}
+        union all select 'entrega',folio,folio,(documento->>'fecha'),'Reemplazada',pdf is not null,motivo
+        from campo.remisiones_entrega_historial where viaje=${viaje}
+        union all select 'compra',d.id::text,d.folio,d.fecha::text,
+          case when exists(select 1 from campo.documentos_compra n where n.anterior=d.id)
+          then 'Reemplazada' else 'Vigente' end,true,d.motivo from campo.documentos_compra d where viaje=${viaje}
+        union all select 'flete',d.id::text,d.referencia,d.fecha::text,'Vigente',true,null
+        from campo.documentos_cobro d join campo.lineas_cobro l on l.documento=d.id
+        where l.viaje=${viaje} and d.concepto='flete' order by fecha desc,tipo,folio`;
+    });
+  }
+
+  @Get('businesses/:id/cobranza/:documento/nota')
+  async notaFlete(@Headers('authorization') header:string,@Param('id') id:string,@Param('documento') documento:string) {
+    const user=await actor(header),negocio=parse(uuid,id),doc=parse(uuid,documento);
+    const nota=await db.begin(async sql=>{
+      await access(sql,negocio,user.id,true);
+      const [cabecera]=await sql`select referencia,cliente,fecha::text,fecha_envio::text,total,saldo,adelanto_agrupado
+        from campo.saldos_documento_cobro where negocio=${negocio} and id=${doc} and concepto='flete'`;
+      if (!cabecera) throw new NotFoundException('Nota de flete no encontrada.');
+      const lineas=await sql`select t.reference,l.importe from campo.lineas_cobro l join campo.trips t on t.id=l.viaje
+        where l.documento=${doc} order by t.created_at,t.id`;
+      const dinero=new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'});
+      return [
+        'ponitero · Remisión de flete','Folio: '+cabecera.referencia,'Cliente: '+cabecera.cliente,
+        'Fecha: '+cabecera.fecha,'Fecha de solicitud: '+(cabecera.fecha_envio ?? '—'),'',
+        ...lineas.map(l=>l.reference+' · '+dinero.format(Number(l.importe))),'',
+        'Importe total: '+dinero.format(Number(cabecera.total)),
+        'Adelantos y créditos aplicados: '+dinero.format(Number(cabecera.adelanto_agrupado)),
+        'Saldo de la solicitud: '+dinero.format(Number(cabecera.saldo)),
+      ].join('\n');
+    });
+    return new StreamableFile(Buffer.from(nota),{type:'text/plain; charset=utf-8',disposition:'attachment'});
+  }
+
   @Get('businesses/:id/trips/:tripId/remisiones-compra')
   async consultarCompras(@Headers('authorization') header: string,@Param('id') id: string,@Param('tripId') tripId: string) {
     const user = await actor(header);
@@ -1277,7 +1370,7 @@ class CampoController {
       if (esOperativo(role)) {
         const permitido = datos.accion === 'compra' ? permisos.capturarTickets
           : datos.accion === 'confirmarCompra' || datos.accion === 'aprobarPrecioCompra' || ['resolverGasto','resolverLoteGastos'].includes(datos.accion) ? permisos.revisarOperaciones
-          : ['gasto','gastos'].includes(datos.accion) ? permisos.capturarGastos
+          : ['gasto','gastos','guardarBorradorGasto','completarBorradorGasto'].includes(datos.accion) ? permisos.capturarGastos
           : ['cancelarCompra','cancelarViaje'].includes(datos.accion);
         if (!permitido) throw new ForbiddenException('No tienes permiso para realizar esta operación.');
         if (datos.accion === 'compra' && (datos.tarifa != null || Number(datos.reserva ?? 0) !== 0)) {

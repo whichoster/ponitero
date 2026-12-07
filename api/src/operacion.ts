@@ -41,11 +41,20 @@ const partidaGasto = z.union([
     cantidad: z.string().regex(/^[1-9][0-9]{0,8}$/),
     tarifaUnitaria: dinero.refine(value => Number(value) > 0),
   }),
+  z.object({ concepto: z.enum(conceptosTicket), tarifa: tarifa.refine(value => Number(value) > 0) }),
   z.object({
     concepto: z.enum(['corte','estiba']),
     importe: dinero.refine(value => Number(value) > 0),
   }),
 ]);
+
+const gastosCaptura = z.object({
+    accion: z.literal('gastos'),
+    ...gasto.pick({ fecha: true, beneficiario: true, origen: true, motivo: true, ticket: true }).shape,
+    partidas: z.array(partidaGasto).min(1).max(conceptosUnitarios.length + 2)
+      .refine(partidas => new Set(partidas.map(item => item.concepto)).size === partidas.length,
+        'Agrega cada concepto una sola vez por captura.'),
+  });
 
 export const operacion = z.discriminatedUnion('accion', [
   z.object({ accion: z.literal('acuerdos'), fecha: z.iso.date(), producto: texto,
@@ -54,7 +63,7 @@ export const operacion = z.discriminatedUnion('accion', [
   z.object({ accion: z.literal('plan'), kg: peso, merma: decimal(4).refine(x => Number(x) <= 100), gastos: dinero, oferta: tarifa.optional() }),
   escenarioCompra.extend({ accion: z.literal('simularCompra') }),
   escenarioCompra.extend({ accion: z.literal('guardarEscenario') }),
-  datosTicket.extend({ accion: z.literal('compra'), claveCaptura: z.uuid().optional(), productor: texto, tarifa: tarifa.optional(), reserva: dinero.default('0') }),
+  datosTicket.extend({ accion: z.literal('compra'), claveCaptura: z.uuid().optional(), productor: texto.optional(), fincaId: z.uuid().optional(), tarifa: tarifa.optional(), reserva: dinero.default('0') }),
   datosTicket.extend({ accion: z.literal('corregirCompra'), ticket: z.uuid(),
     version: z.number().int().positive(), motivo: texto }),
   z.object({ accion: z.literal('confirmarCompra'), ticket: z.uuid(), version: z.number().int().positive() }),
@@ -62,13 +71,13 @@ export const operacion = z.discriminatedUnion('accion', [
   gasto.extend({ accion: z.literal('gasto') }),
   z.object({ accion: z.literal('tarifaGasto'), ambito: z.enum(['viaje','finca','productor']),
     referencia: texto.optional(), concepto: z.enum(conceptosTicket), tarifa, motivo: texto }),
-  z.object({
-    accion: z.literal('gastos'),
-    ...gasto.pick({ fecha: true, beneficiario: true, origen: true, motivo: true }).shape,
-    partidas: z.array(partidaGasto).min(1).max(conceptosUnitarios.length + 2)
-      .refine(partidas => new Set(partidas.map(item => item.concepto)).size === partidas.length,
-        'Agrega cada concepto una sola vez por captura.'),
-  }),
+  gastosCaptura,
+  z.object({ accion:z.literal('guardarBorradorGasto'), fecha:z.iso.date(),
+    beneficiario:gasto.shape.beneficiario, concepto:z.enum(['corte','estiba']),
+    tarifa:tarifa.refine(value => Number(value)>0) }),
+  z.object({ accion:z.literal('completarBorradorGasto'), borrador:z.uuid(), ticket:z.uuid() }),
+  z.object({ accion:z.literal('resolverCorreccionGasto'), correccion:z.uuid(),
+    decision:z.enum(['aprobada','rechazada']), motivo:texto }),
   z.object({ accion: z.literal('resolverGasto'), gasto: z.uuid(), estado: z.enum(['aprobado','devuelto']),
     motivo: texto.optional() }),
   z.object({ accion: z.literal('resolverLoteGastos'), gastos:z.array(z.uuid()).min(1).max(100),
@@ -94,6 +103,7 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
         'C-' || case when t.consecutivo_compra<10 then '0' else '' end || t.consecutivo_compra folio_compra, t.cerrado_en, t.reasignado_en, t.cancelado_en,t.revision_cancelacion, case when f.confirmado_en is not null then f.kg end kg_ticket,
         case when r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en then r.kg_correo end kg_correo,
         case when r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en then r.venta end venta,
+        case when e.datos_salida is not null and f.confirmado_en is not null then e.kg-f.kg end diferencia_salida_kg,
         coalesce(c.kg,0) kg_comprados, coalesce(c.importe,0) costo_compra,
         coalesce(g.total,0)+coalesce(traslado.gasto,0) gastos_aprobados, coalesce(g.pendientes,0) gastos_pendientes,
         coalesce(a.total,0)+coalesce(traslado.abono,0) abonos_chofer
@@ -101,6 +111,7 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
       left join campo.resumen_traslados_viaje traslado on traslado.viaje=t.id
       left join campo.recepciones r on r.viaje=t.id
       left join campo.tickets_fabrica f on f.viaje=t.id
+      left join campo.remisiones_entrega e on e.viaje=t.id
       cross join lateral (select sum(kg) kg,sum(importe) importe from campo.compras where viaje=t.id and cancelada_en is null) c
       cross join lateral (select sum(importe) filter(where estado='aprobado') total,
         count(*) filter(where estado<>'aprobado') pendientes from campo.gastos where viaje=t.id) g
@@ -204,7 +215,7 @@ export async function registrarOperacion(
     if (existente) return { entrega: existente, existente: true };
   }
   if (actual.reasignado_en) throw new ConflictException('El expediente del viaje reasignado es de solo lectura.');
-  if (actual.cerrado_en && !['gasto','gastos','revision','resolverGasto','resolverLoteGastos','abono'].includes(datos.accion)) {
+  if (actual.cerrado_en && !['gasto','gastos','revision','resolverCorreccionGasto','resolverGasto','resolverLoteGastos','abono'].includes(datos.accion)) {
     throw new ConflictException('El viaje ya está cerrado.');
   }
   if (!['acuerdos','cancelarViaje'].includes(datos.accion) && !actual.acuerdos) {
@@ -287,12 +298,24 @@ export async function registrarOperacion(
       if (datos.variedad === 'Otra' && !datos.descripcion) throw new BadRequestException('Describe la variedad.');
       const variedad = datos.variedad === 'Otra' ? datos.descripcion! : datos.variedad;
       if (datos.accion === 'compra') {
+        const [ficha] = await sql`select f.nombre finca,p.nombre productor from campo.catalogo_operativo f
+          join campo.catalogo_operativo p on p.id::text=f.datos->>'productor' and p.negocio=f.negocio
+            and p.tipo='productor' and p.activo
+          where f.negocio=${negocio} and f.tipo='finca' and f.activo
+            and case when ${datos.fincaId ?? null}::uuid is null then lower(f.nombre)=lower(${datos.finca})
+              else f.id=${datos.fincaId ?? null}::uuid end
+          for share of f,p`;
+        if (!ficha) throw new BadRequestException('Vincula la finca con un productor activo en el catálogo.');
+        const { productor, finca } = ficha;
+        if (datos.productor && datos.productor !== productor) {
+          throw new BadRequestException('La finca ya no pertenece al productor seleccionado. Recarga el expediente.');
+        }
         await sql`insert into campo.remisiones_compra (viaje,productor,sufijo)
-          select ${viaje},${datos.productor},coalesce(max(sufijo),0)+1
+          select ${viaje},${productor},coalesce(max(sufijo),0)+1
           from campo.remisiones_compra where viaje=${viaje}
           on conflict (viaje,productor) do nothing`;
         const [nuevo] = await sql`insert into campo.compras(viaje,folio,finca,productor,variedad,kg,tarifa,reserva,clave_captura)
-          values(${viaje},${datos.folio},${datos.finca},${datos.productor},${variedad},
+          values(${viaje},${datos.folio},${finca},${productor},${variedad},
           ${datos.kg},${datos.tarifa ?? null},${datos.reserva},${datos.claveCaptura ?? null}) returning *`;
         await generarReporteCompra(sql, viaje, negocio, nuevo.id);
         return { nuevo };
@@ -333,25 +356,59 @@ export async function registrarOperacion(
         returning ambito,referencia,concepto,tarifa`;
       return { previo: previo ?? null,nuevo };
     }
+    case 'guardarBorradorGasto': {
+      const [borrador] = await sql`insert into campo.borradores_gasto(viaje,actor,fecha,beneficiario,concepto,tarifa)
+        values (${viaje},${actor},${datos.fecha},${datos.beneficiario},${datos.concepto},${datos.tarifa})
+        on conflict (viaje,actor,concepto) do update set fecha=excluded.fecha,
+          beneficiario=excluded.beneficiario,tarifa=excluded.tarifa returning id`;
+      return { borrador };
+    }
+    case 'completarBorradorGasto':
     case 'gasto':
     case 'gastos': {
-      if (actual.cerrado_en && (!datos.motivo || ['encargado','estibador'].includes(rol))) {
+      const borradorId = datos.accion==='completarBorradorGasto' ? datos.borrador : null;
+      const entrada = datos.accion==='completarBorradorGasto' ? await (async () => {
+        const [borrador] = await sql`select fecha::text,beneficiario,concepto,tarifa::text
+          from campo.borradores_gasto where id=${datos.borrador} and viaje=${viaje} and actor=${actor}`;
+        if (!borrador) throw new NotFoundException('Borrador de gasto no encontrado.');
+        return gastosCaptura.parse({
+          accion:'gastos',ticket:datos.ticket,fecha:borrador.fecha,beneficiario:borrador.beneficiario,
+          origen:'directo',partidas:[{concepto:borrador.concepto,tarifa:borrador.tarifa}],
+        });
+      })() : datos;
+      if (actual.cerrado_en && (!entrada.motivo || ['encargado','estibador'].includes(rol))) {
         throw new ConflictException('Un gasto posterior al cierre requiere captura administrativa y motivo.');
       }
-      if (['encargado','estibador'].includes(rol) && datos.origen !== 'directo') throw new BadRequestException('El origen reportado se captura por administración.');
+      if (['encargado','estibador'].includes(rol) && entrada.origen !== 'directo') throw new BadRequestException('El origen reportado se captura por administración.');
       const partidas =
-        datos.accion === 'gasto' ? [datos] : datos.partidas;
+        entrada.accion === 'gasto' ? [entrada] : entrada.partidas;
+      const [ticket] = entrada.ticket ? await sql`select kg from campo.compras
+        where cancelada_en is null and viaje=${viaje} and id=${entrada.ticket}` : [];
+      if (entrada.ticket && !ticket) throw new BadRequestException('Verifica el Folio de compra de este viaje.');
       const cambios = [];
       for (const partida of partidas) {
         const concepto = partida.concepto.toLocaleLowerCase('es-MX');
         if (concepto === 'combustible del camión') throw new BadRequestException('Registra ese pago como abono al flete.');
-        const ticketId = 'ticket' in partida ? partida.ticket : undefined;
         const tarifaTonelada = 'tarifa' in partida ? partida.tarifa : undefined;
         const cantidad = 'cantidad' in partida ? partida.cantidad : null;
         const tarifaUnitaria = 'tarifaUnitaria' in partida ? partida.tarifaUnitaria : null;
         let importeCapturado: string;
-        if ('importe' in partida) {
-          if (!ticketId && conceptosUnitarios.some(permitido => permitido === concepto)) {
+        if (tarifaTonelada || (ticket && cantidad === null)) {
+          if (!ticket || !tarifaTonelada || !conceptosTicket.some(permitido => permitido === concepto)) {
+            throw new BadRequestException('Verifica el Folio de compra, el concepto y la tarifa por tonelada.');
+          }
+          const [calculo] = await sql`select total::text importe from
+            (select round(${ticket.kg}::numeric * ${tarifaTonelada}::numeric / 1000,2) total) calculo
+            where total > 0 and total < 1000000000000`;
+          if (!calculo) throw new BadRequestException('Verifica el importe calculado del gasto.');
+          if ('importe' in partida && entrada.accion === 'gasto') {
+            if (Number(calculo.importe) !== Number(partida.importe) && !entrada.motivo) {
+              throw new BadRequestException('Indica el motivo del ajuste de importe.');
+            }
+            importeCapturado = partida.importe;
+          } else importeCapturado = calculo.importe;
+        } else if ('importe' in partida) {
+          if (conceptosUnitarios.some(permitido => permitido === concepto)) {
             throw new BadRequestException('Captura la cantidad y la tarifa unitaria del concepto.');
           }
           importeCapturado = partida.importe;
@@ -362,22 +419,14 @@ export async function registrarOperacion(
           if (!calculo) throw new BadRequestException('El importe calculado excede el límite del gasto.');
           importeCapturado = calculo.importe;
         }
-        if (ticketId) {
-          if (!tarifaTonelada || !conceptosTicket.some(permitido => permitido === concepto)) {
-            throw new BadRequestException('Verifica el concepto y la tarifa por tonelada.');
-          }
-          const [ticket] = await sql`select round(kg*${tarifaTonelada}::numeric/1000,2)=${importeCapturado}::numeric coincide
-            from campo.compras where cancelada_en is null and viaje=${viaje} and id=${ticketId}`;
-          if (!ticket) throw new BadRequestException('Verifica el ticket de finca.');
-          if (!ticket.coincide && !datos.motivo) throw new BadRequestException('Indica el motivo del ajuste de importe.');
-        }
         const [registro] = await sql`insert into campo.gastos
           (viaje,ticket,concepto,fecha,beneficiario,tarifa,importe,origen,motivo,cantidad,tarifa_unitaria)
-          values(${viaje},${ticketId ?? null},${concepto},${datos.fecha},${datos.beneficiario},
-          ${tarifaTonelada ?? null},${importeCapturado},${datos.origen},${datos.motivo ?? null},${cantidad},${tarifaUnitaria})
+          values(${viaje},${entrada.ticket ?? null},${concepto},${entrada.fecha},${entrada.beneficiario},
+          ${tarifaTonelada ?? null},${importeCapturado},${entrada.origen},${entrada.motivo ?? null},${cantidad},${tarifaUnitaria})
           returning id,concepto,importe,cantidad,tarifa_unitaria`;
         cambios.push(registro);
       }
+      if (borradorId) await sql`delete from campo.borradores_gasto where id=${borradorId}`;
       return { gastos: cambios };
     }
     case 'resolverGasto':
@@ -394,7 +443,7 @@ export async function registrarOperacion(
       if (datos.estado === 'aprobado') {
         const [propio] = await sql`select 1 from campo.audit a
           cross join lateral jsonb_array_elements(coalesce(a.details->'cambios'->'gastos','[]')) g
-          where a.business_id=${negocio} and a.actor_id=${actor} and a.action in ('gasto','gastos')
+          where a.business_id=${negocio} and a.actor_id=${actor} and a.action in ('gasto','gastos','completarBorradorGasto')
             and a.details->>'tripId'=${viaje} and (g->>'id')::uuid=any(${ids}::uuid[]) limit 1`;
         if (propio) {
           const [otro] = await sql`select 1 from campo.members m join campo.businesses b on b.id=m.business_id
@@ -411,10 +460,35 @@ export async function registrarOperacion(
       return datos.accion === 'resolverGasto' ? { previo:previos[0],nuevo:nuevos[0] } : { previos,nuevos };
     }
     case 'revision': {
-      const [previo] = await sql`select estado,importe,requiere_revision_ticket from campo.gastos where viaje=${viaje} and id=${datos.gasto}`;
-      if (!previo) throw new BadRequestException('Gasto no encontrado.');
-      await sql`update campo.gastos set estado=${datos.estado},importe=${datos.importe},requiere_revision_ticket=false where id=${datos.gasto}`;
-      return { previo, nuevo: datos };
+      const [previo] = await sql`select estado,importe from campo.gastos where viaje=${viaje} and id=${datos.gasto}`;
+      if (!previo || previo.estado==='pendiente') throw new BadRequestException('Primero resuelve la revisión inicial del gasto.');
+      const [propuesta] = await sql`insert into campo.correcciones_gasto
+        (gasto,propuesto_por,previo_estado,previo_importe,estado_propuesto,importe_propuesto,motivo)
+        values (${datos.gasto},${actor},${previo.estado},${previo.importe},${datos.estado},${datos.importe},${datos.motivo})
+        on conflict (gasto) where decision is null do nothing returning id`;
+      if (!propuesta) throw new ConflictException('El gasto ya tiene una corrección pendiente.');
+      return { previo, propuesta };
+    }
+    case 'resolverCorreccionGasto': {
+      const [previo] = await sql`select c.*,g.estado,g.importe from campo.correcciones_gasto c
+        join campo.gastos g on g.id=c.gasto where g.viaje=${viaje} and c.id=${datos.correccion}`;
+      if (!previo || previo.decision) throw new ConflictException('La propuesta ya se resolvió o no está disponible.');
+      if (datos.decision==='aprobada') {
+        if (previo.propuesto_por===actor) {
+          const [otro] = await sql`select 1 from campo.businesses b where b.id=${negocio}
+            and (b.owner_id<>${actor} or exists(select 1 from campo.members m
+              where m.business_id=b.id and m.user_id<>${actor} and m.role='administrador'))`;
+          if (otro) throw new ConflictException('Otra persona autorizada debe aprobar la corrección.');
+        }
+        if (previo.estado!==previo.previo_estado || previo.importe!==previo.previo_importe) {
+          throw new ConflictException('El gasto cambió. Rechaza la propuesta y registra una nueva.');
+        }
+        await sql`update campo.gastos set estado=${previo.estado_propuesto},importe=${previo.importe_propuesto},
+          requiere_revision_ticket=false,motivo_resolucion=${datos.motivo} where id=${previo.gasto}`;
+      }
+      const [nuevo] = await sql`update campo.correcciones_gasto set decision=${datos.decision},resuelto_por=${actor},
+        resuelto_en=now(),motivo_resolucion=${datos.motivo} where id=${datos.correccion} returning *`;
+      return { nuevo };
     }
     case 'entrega':
       throw new BadRequestException('Prepara la remisión con los datos fiscales antes de emitir.');

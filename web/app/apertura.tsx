@@ -4,7 +4,7 @@ import { fechaLocal } from './fecha-local';
 
 import { Volver } from './volver';
 import type { FichaOperativa } from './gestion-negocio';
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
 
 const campos = [
   ['folioOrigen', 'Folio del ticket (opcional)'], ['customer', 'Cliente'], ['producto', 'Producto'],
@@ -28,7 +28,7 @@ export function DatosDelViaje({ datos }: { datos: DatosApertura }) {
   </div>)}</dl>;
 }
 
-export function Apertura({ titulo, inicial, busy, enviar, volver, folioFijo, soloVehiculo, vehiculoFijo, motivo,catalogo = [] }: {
+export function Apertura({ titulo, inicial, busy, enviar, volver, folioFijo, soloVehiculo, vehiculoFijo, motivo,catalogo = [], camposExtra }: {
   titulo: string;
   inicial?: DatosApertura;
   busy: boolean;
@@ -38,6 +38,7 @@ export function Apertura({ titulo, inicial, busy, enviar, volver, folioFijo, sol
   soloVehiculo?: boolean;
   vehiculoFijo?: boolean;
   motivo?: boolean;
+  camposExtra?: ReactNode;
   catalogo?: FichaOperativa[];
 }) {
   const id=useId();
@@ -79,6 +80,7 @@ export function Apertura({ titulo, inicial, busy, enviar, volver, folioFijo, sol
           .filter(f=>f.tipo===(nombre==='chofer' ? 'chofer' : 'vehiculo')).map(f=><option key={f.id} value={f.nombre} />)}</datalist>}
       </label>;
     })}
+    {(paso === 1 || soloVehiculo) && camposExtra}
     {paso === 1 && motivo && <label>Motivo de devolución<input name="reason" minLength={3} maxLength={300}
       required value={razon} onChange={event => { setRazon(event.target.value); setDirty(true); }} /></label>}
     <div className="acciones">

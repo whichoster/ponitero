@@ -19,11 +19,12 @@ type Business = { id: string; name: string; status: string; canOpen: boolean; ca
 type Profile = { email: string; solicitudAcceso?: { estado: string; rol: string; negocio: string; motivo: string | null } | null; superAdmin: boolean; canRegisterBusiness: boolean; businesses: Business[] };
 type Details = {
   role: string;
-  permisos?: { solicitarViajes: boolean };
+  permisos?: { solicitarViajes: boolean; revisarOperaciones?:boolean };
   canManageTrips: boolean;
+  encargadosSolicitudes: {user_id:string;nombre:string}[];
   canManageWorkers: boolean;
   requests: { id: string; datos: DatosApertura; status: 'pendiente' | 'devuelta' | 'aprobada' | 'cancelada' | 'pendiente_correccion'; version: number; source_trip_id: string | null; reason: string | null;
-    trip_id: string | null; email: string; can_approve: boolean;
+    trip_id: string | null; email: string; can_approve: boolean; puede_revisar:boolean; puede_tomar:boolean; encargado_id:string|null; encargado_nombre:string|null; es_solicitante:boolean;
     history: { id: number; action: string; email: string; created_at: string; reason: string | null }[] | null }[];
   trips: { id: string; reference: string; customer: string; assigned: string[]; apertura: DatosApertura | null; can_open: boolean; vehicle: DatosApertura; vehicle_assigned: boolean; can_assign_vehicle: boolean; reasignado_en: string | null; cancelado_en: string | null; cerrado_en: string | null }[];
   members: { user_id: string; email: string; role: 'administrador' | 'encargado' | 'estibador'; can_manage_workers: boolean }[];
@@ -90,6 +91,14 @@ export default function Panel() {
   const consultarEmpleados = useCallback(<T,>(sufijo: string, method?: string, body?: object) =>
     request<T>('/businesses/' + negocioEmpleados?.id + '/members' + sufijo, token, method, body),
   [negocioEmpleados?.id, token]);
+  const revisaSolicitudes=Boolean(details?.canManageTrips || (details?.role==='encargado' && details.permisos?.revisarOperaciones));
+  const pendientesSol=details?.requests.filter(item=>item.puede_revisar ||
+    (item.es_solicitante && ['devuelta','pendiente_correccion'].includes(item.status))) ?? [];
+  function elegirEncargado(inicial='') {
+    return !!details?.encargadosSolicitudes?.length && <label>Encargado de viaje<select name="encargadoId" defaultValue={inicial}>
+      <option value="">Sin asignar</option>{details.encargadosSolicitudes.map(persona=><option key={persona.user_id} value={persona.user_id}>{persona.nombre}</option>)}
+    </select></label>;
+  }
   const encargados = details?.members.filter(item => ['encargado','estibador'].includes(item.role)) ?? [];
   const base = '/businesses/' + business?.id;
 
@@ -250,10 +259,13 @@ export default function Panel() {
   }
 
   function enviarApertura(path: string, method: string) {
-    return (_event: FormEvent<HTMLFormElement>, datos: DatosApertura) => void run(async () => {
-      await write(path, datos, method);
-      setCaptura(null);
-    });
+    return (event:FormEvent<HTMLFormElement>,datos:DatosApertura) => {
+      const encargadoId = new FormData(event.currentTarget).get('encargadoId');
+      void run(async () => {
+        await write(path,{...datos,...(encargadoId!==null && {encargadoId:encargadoId || null})},method);
+        setCaptura(null);
+      });
+    };
   }
 
   async function registrarNegocio() {
@@ -419,7 +431,7 @@ export default function Panel() {
           <p>{business.status}{details && ' · ' + details.role}</p>
           {details && !details.canManageTrips && captura === 'nueva' && <Apertura catalogo={catalogoOperativo} titulo={details.canManageTrips ? 'Registrar viaje' : 'Enviar solicitud'}
             busy={busy} volver={() => setCaptura(null)}
-            enviar={enviarApertura(base + (details.canManageTrips ? '/trips' : '/trip-requests'), 'POST')} />}
+            camposExtra={elegirEncargado()} enviar={enviarApertura(base + (details.canManageTrips ? '/trips' : '/trip-requests'), 'POST')} />}
           {!business.canOpen && <p>El negocio requiere aprobación para habilitar la operación.</p>}
           {(!business.canOpen || apartado === 'administracion') && <>
             <h3>Administración</h3>
@@ -451,10 +463,9 @@ export default function Panel() {
           {details && apartado === 'inicio' && <section>
             {!details.canManageTrips && <AvisosGastos cargar={cargarAvisos} />}
             <h3>Pendientes</h3>
-            <h4>{details.canManageTrips ? 'Solicitudes por revisar' : 'Solicitudes por corregir'}</h4>
+            <h4>{revisaSolicitudes ? 'Solicitudes por revisar o corregir' : 'Solicitudes por corregir'}</h4>
             <TablaRegistros nombre="Solicitudes pendientes" columnas={['Folio','Cliente','Estado']}
-              filas={details.requests.filter(item => details.canManageTrips ? item.status === 'pendiente' :
-                ['devuelta','pendiente_correccion'].includes(item.status)).map(item=>({
+              filas={pendientesSol.map(item=>({
                   id:item.id,celdas:[item.datos.reference,item.datos.customer,<span className="estado-tabla" key="estado">{estadoSolicitud[item.status]}</span>],
                   acciones:<button type="button" className="secondary" onClick={() => {
                     cambiarApartado('solicitudes');
@@ -466,8 +477,7 @@ export default function Panel() {
                     });
                   }}>Abrir solicitud</button>,
                 }))} />
-            {!details.requests.some(item => details.canManageTrips ? item.status === 'pendiente' :
-              ['devuelta','pendiente_correccion'].includes(item.status)) && <p>Sin solicitudes pendientes.</p>}
+            {!pendientesSol.length && <p>Sin solicitudes pendientes.</p>}
             <h4>{details.canManageTrips ? 'Viajes abiertos' : 'Mis viajes asignados'}</h4>
             <TablaRegistros nombre="Viajes abiertos" columnas={['Folio','Cliente','Estado']}
               filas={details.trips.filter(item=>estadoViaje(item)==='Abierto').map(item=>({
@@ -481,7 +491,7 @@ export default function Panel() {
           {details?.canManageTrips && apartado === 'cobranza' && <>
             <Excedentes ruta={base+'/saldos-operativos'} consultar={consultarGestion} cambio={async()=>setRevisionVista(n=>n+1)} />
             <Cobranza key={business.id+':'+revisionVista} viajeFiltrado={viajeSeleccionado} limpiarFiltro={() => cambiarApartado('cobranza')}
-              cargar={cargarCobranza} registrar={registrarCobranza} />
+              cargar={cargarCobranza} registrar={registrarCobranza} ruta={rutaCobranza} obtener={obtenerArchivo} />
           </>}
           {details && apartado !== 'cobranza' && <>
             {apartado === 'compras' && !viajeSeleccionado && <>
@@ -545,7 +555,8 @@ export default function Panel() {
                 puedeTrasladar={Boolean(trip.cancelado_en)} actualizar={refrescarViaje} />}
               {trip.can_open && <Evidencias ruta={base+'/trips/'+trip.id+'/evidencias'} consultar={consultarGestion} obtener={obtenerArchivo} />}
               {viaje === trip.id && <>
-                <Operacion key={trip.id} catalogo={catalogoOperativo} seccionInicial={apartado === 'compras' ? 'compras' : 'resumen'} aperturaViaje={trip.apertura} vehiculo={trip.vehicle}
+                <Operacion key={trip.id} catalogo={catalogoOperativo}
+                  notas={{ viaje:base+'/trips/'+trip.id,cobranza:rutaCobranza,consultar:consultarGestion,obtener:obtenerArchivo }} seccionInicial={apartado === 'compras' ? 'compras' : 'resumen'} aperturaViaje={trip.apertura} vehiculo={trip.vehicle}
                   claveBorrador={`ponitero:ticket:${profile.email}:${business.id}:${trip.id}`}
                   facturacion={{ token, compras:base + '/trips/' + trip.id + '/remisiones-compra', cliente:trip.customer, catalogo:base + '/facturacion', ruta:base + '/trips/' + trip.id + '/remision' }}
                   abrirCobranza={() => cambiarApartado('cobranza', trip.id)} cargar={cargarOperacion} registrar={registrarOperacion} administra={details.canManageTrips}
@@ -570,18 +581,19 @@ export default function Panel() {
             </article>)}
             </>}
             {apartado === 'solicitudes' && <>
-            <h3>{details.canManageTrips ? 'Solicitudes de viaje' : 'Mis solicitudes'}</h3>
+            <h3>{revisaSolicitudes ? 'Solicitudes de viaje' : 'Mis solicitudes'}</h3>
             <SolicitudesCancelacion ruta={base+'/cancelaciones'} consultar={consultarGestion} abrir={id=>cambiarApartado('viajes',id)} />
             {!details.requests.length && <p>Aún no hay solicitudes.</p>}
             <TablaRegistros nombre="Solicitudes de viaje"
-              columnas={['Folio','Cliente','Estado',...(details.canManageTrips ? [{ titulo:'Solicitante',detalle:true }] : [])]}
+              columnas={['Folio','Cliente','Estado',...(revisaSolicitudes ? [{ titulo:'Solicitante',detalle:true }] : [])]}
               filas={[...details.requests].sort((a,b)=>Number(b.status==='pendiente')-Number(a.status==='pendiente')).map(solicitud=>{
               const path = base + '/trip-requests/' + solicitud.id;
               return { id:solicitud.id,celdas:[solicitud.datos.reference,solicitud.datos.customer,
                 <span className="estado-tabla" key="estado">{estadoSolicitud[solicitud.status]}</span>,
-                ...(details.canManageTrips ? [solicitud.email] : [])],
+                ...(revisaSolicitudes ? [solicitud.email] : [])],
                 etiqueta:'Abrir solicitud',controlId:'abrir-solicitud-'+solicitud.id,
                 contenido:<article id={'solicitud-'+solicitud.id} tabIndex={-1}>
+                {solicitud.encargado_nombre && <p>Encargado · {solicitud.encargado_nombre}</p>}
                 {solicitud.reason && <p>Motivo {' · '}{solicitud.reason}</p>}
                 <details><summary>Ver datos de la solicitud</summary><DatosDelViaje datos={solicitud.datos} /></details>
                 {solicitud.source_trip_id && <ReferenciaViaje cargar={() => request(path + '/source', token)} />}
@@ -594,12 +606,13 @@ export default function Panel() {
                 {solicitud.trip_id && details.trips.some(trip => trip.id === solicitud.trip_id) &&
                   <p><button type="button" className="secondary" onClick={() => cambiarApartado('viajes', solicitud.trip_id!)}>
                     Ir al viaje aprobado</button></p>}
-                {details.canManageTrips && solicitud.status === 'pendiente' && <RevisionSolicitud
-                  key={solicitud.id + ':' + solicitud.version} inicial={solicitud.datos} puedeAprobar={solicitud.can_approve}
+                {solicitud.puede_revisar && <RevisionSolicitud
+                  key={solicitud.id + ':' + solicitud.version} inicial={solicitud.datos} puedeAprobar={solicitud.can_approve} puedeTomar={solicitud.puede_tomar}
+                  encargado={details.role==='encargado'} catalogo={catalogoOperativo}
                   busy={busy} resolver={datos => run(() => write(path + '/review', { ...datos, version: solicitud.version }))} />}
-                {details.permisos?.solicitarViajes && ['encargado','estibador'].includes(details.role) && ['devuelta','pendiente_correccion'].includes(solicitud.status) && (
+                {solicitud.es_solicitante && details.permisos?.solicitarViajes && ['encargado','estibador'].includes(details.role) && ['devuelta','pendiente_correccion'].includes(solicitud.status) && (
                   captura === solicitud.id ? <Apertura catalogo={catalogoOperativo} key={solicitud.id} titulo="Reenviar solicitud" busy={busy}
-                    inicial={solicitud.datos} volver={() => setCaptura(null)} enviar={enviarApertura(path, 'PATCH')} /> :
+                    inicial={solicitud.datos} camposExtra={elegirEncargado(solicitud.encargado_id ?? '')} volver={() => setCaptura(null)} enviar={enviarApertura(path, 'PATCH')} /> :
                     <button type="button" disabled={busy} onClick={() => abrirCaptura(solicitud.id)}>Corregir solicitud</button>
                 )}
               </article> };

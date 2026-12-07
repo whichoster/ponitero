@@ -1,6 +1,6 @@
 # Estado de implementación
 
-El estado corresponde al código local al 3 de diciembre de 2026. La revisión comprende funcionalidades implementadas, pruebas realizadas y cambios definidos en el análisis funcional.
+El estado corresponde al código local al 7 de diciembre de 2026. La revisión comprende funcionalidades implementadas, pruebas realizadas y cambios definidos en el análisis funcional.
 
 ## Disponible
 
@@ -13,10 +13,10 @@ El estado corresponde al código local al 3 de diciembre de 2026. La revisión c
 - **Planear la compra** compara ofertas de uno o varios productores por utilidad y margen después de la reserva del 1.25%. Precarga la carga y la merma sugerida para mayo o diciembre, incorpora el costo y peso de los tickets guardados y conserva versiones al guardar. La primera estimación sigue siendo la base de la reserva sugerida por productor.
 - **Modificar estimación** precarga la última versión y conserva las anteriores. El expediente reúne las capturas del viaje y aplica los permisos de consulta por rol.
 - Tickets de finca, remisiones agrupadas por productor, remisión de entrega y cotejo del ticket de fábrica con el correo de recepción.
-- **Comprar a productores** agrupa los tickets por productor y muestra el folio base y los kilos comprados y pendientes. Las remisiones de compra usan el consecutivo `C-n` por negocio con un sufijo fijo por productor. Administración puede corregir el ticket de un viaje abierto con motivo e historial. Los gastos vinculados a un peso corregido quedan señalados para revisión. El encargado o Estibador puede iniciar un gasto desde un ticket de su viaje asignado.
+- **Comprar a productores** agrupa los tickets por productor y muestra el folio base y los kilos comprados y pendientes. Las remisiones de compra usan el consecutivo `C-n` por negocio con un sufijo fijo por productor. Administración puede corregir el ticket de un viaje abierto con motivo e historial. Los gastos vinculados a un peso corregido quedan señalados para revisión. En las altas, seleccionar una finca vinculada a un productor activo del negocio. El productor se muestra para consulta y los tickets históricos conservan sus datos.
 - Administración puede emitir la remisión estimada antes del pesaje en planta con los pesos de origen confirmados, incluso si hay precios de compra pendientes. El expediente muestra su folio `F-n`, variedades, kilos e importe estimado. Conserva las remisiones anteriores como históricas. Para las remisiones estimadas, la captura de báscula valida bruto, tara y descuentos, requiere confirmar el neto y usa ese peso y el precio definitivo para calcular el importe de venta.
 - Captura y aprobación de gastos, abonos al chofer, cierre operativo y cálculo de costo, merma y rentabilidad.
-- En **Capturar gasto**, Administración y encargados asignados pueden registrar varios **Conceptos adicionales** con cantidad y tarifa unitaria. **Canastos** precarga la cantidad del vehículo cuando existe. La API calcula los importes y guarda el lote completo para revisión.
+- **Gastos y chofer → Capturar gasto** concentra los gastos generales y los vinculados a un **Folio de compra**. El formulario muestra los kilos, precarga las tarifas sugeridas de Corte y Estiba y permite agregar conceptos por unidad. **Canastos** precarga la cantidad del vehículo cuando existe. La API calcula los importes y registra toda la captura en una transacción. La tabla muestra la asociación de cada gasto.
 
 - Catálogo de tarifas de gasto por viaje, finca o productor. En un ticket, la API sugiere la tarifa por concepto y calcula el importe con el peso vigente.
 - **Exportar viajes** descarga un archivo JSON con los viajes y expedientes del negocio para administración.
@@ -113,10 +113,29 @@ Se comprobó por API en Supabase local la gestión por rol y la transferencia co
 
 En Supabase local se verificaron cancelación directa y por solicitud, rechazo y reenvío, aprobación, suspensión de movimientos, revisión con respaldo, aplicaciones y devoluciones, traslado parcial con rechazo de excesos, evidencia descargable, XML duplicado, conciliación y aislamiento entre negocios. En navegador se verificaron los dos accesos a Compras, el reporte por periodo y la vista de conciliación fiscal.
 
+### Solicitudes para Encargados y notas emitidas
+
+El Encargado con permiso de revisión puede ver las solicitudes pendientes asignadas a su cuenta y las que aún carecen de responsable. Puede editar los datos, tomar la solicitud y aprobarla. Al aprobar, se asigna el viaje al solicitante y al Encargado cuando corresponda. **Entrega y cierre** reúne las notas de compra, entrega y flete con un enlace por archivo disponible. El listado reemplaza los controles duplicados de descarga dentro de esa sección.
+
+La migración se aplicó en Supabase local. Se verificaron por API la edición, la asignación, una sola aprobación ante dos solicitudes simultáneas y los permisos entre negocios. También se comprobó que las notas aparezcan tras su emisión y que se descarguen los PDF de compra y entrega y la nota de flete.
+
+### Captura por finca y formulario único de gastos
+
+La compilación completa pasó con Node.js 22. En Supabase local se verificó la captura para dos productores a partir de sus fincas, el rechazo de una finca inválida, el gasto general, el cálculo de $9,900.00 de Corte para 22,000 kg a $450.00 por tonelada y el de $210.00 de Canastos para 7 unidades a $30.00. También se comprobó el rechazo de un ticket de otro viaje y la reversión de toda la captura cuando falló el segundo concepto. Las pruebas de base de datos se ejecutaron con reversión de los datos de prueba.
+
+### Borradores, correcciones y cotejo de pesos
+
+- Corte y Estiba admiten un borrador por concepto, viaje y cuenta. Al seleccionar el **Folio de compra**, el borrador muestra el importe estimado, se convierte en gasto pendiente de revisión y sale de la lista de borradores.
+- Administración y el Dueño pueden proponer una corrección y resolverla con motivo. El gasto conserva su importe vigente hasta que se apruebe la propuesta. Si existe otro revisor autorizado, la aprobación corresponde a otra persona.
+- **Entrega y cierre** muestra los cinco pesos del viaje por fuente. El expediente fiscal compara los kilos del CFDI de ingreso con los tickets confirmados de planta de las facturas vinculadas. Reconoce kilos y toneladas métricas. Si el XML no permite obtener el peso completo, el cotejo queda pendiente.
+
+Se aplicó la migración en Supabase local y pasó la compilación con Node.js 22. En una transacción revertida se verificó que el borrador se mantiene fuera de los gastos, que otra cuenta no puede aplicarlo, que al convertirlo se calcula Corte por peso, que la corrección mantiene el importe hasta aprobarse y que el CFDI distingue coincidencia de una diferencia de 5 kg.
+
 ## Pendientes de validación en navegador
 
 - Recorrer de principio a fin la preparación, emisión y descarga del PDF de la remisión estimada a la empresa. La emisión, el reemplazo y la descarga ya se probaron por API.
-- Capturar y resolver un lote de gastos como Encargado asignado. La resolución, el rechazo atómico de un lote desactualizado y el resultado del motivo común ya se probaron por API.
+- Validar en navegador el borrador de Corte o Estiba, la propuesta y resolución de correcciones, y el detalle del cotejo de peso fiscal.
+- Recorrer la selección de finca y la captura de gastos generales y por folio en el navegador. Capturar y resolver un lote de gastos como Encargado asignado. La resolución, el rechazo atómico de un lote desactualizado y el resultado del motivo común ya se probaron por API.
 - Confirmar la visualización de un ticket cancelado y otro activo con el mismo folio en el historial de sus respectivos viajes. La reutilización y el historial ya se verificaron por API.
 
 Consulta las reglas y los criterios de aceptación en el [análisis funcional](analisis-funcional.md).

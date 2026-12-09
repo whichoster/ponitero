@@ -131,9 +131,34 @@ La compilación completa pasó con Node.js 22. En Supabase local se verificó la
 
 Se aplicó la migración en Supabase local y pasó la compilación con Node.js 22. En una transacción revertida se verificó que el borrador se mantiene fuera de los gastos, que otra cuenta no puede aplicarlo, que al convertirlo se calcula Corte por peso, que la corrección mantiene el importe hasta aprobarse y que el CFDI distingue coincidencia de una diferencia de 5 kg.
 
+### Folio de origen y avisos de Corte y Canastos
+
+El aviso usa el Folio de compra del ticket guardado y consulta el estado vigente de Corte y Canastos en el mismo viaje. El total suma los importes aprobados de esos conceptos. En Supabase local se verificaron el prefijo, la actualización del total tras aprobar siete canastos a $30, el filtro de conceptos y el aislamiento entre negocios. La compilación pasó con Node.js 22.
+
+### Resumen por folio y capturas unificadas
+
+**Resumen** muestra los datos del viaje, los tickets activos por **Folio de compra** y sus gastos asociados. Los gastos generales se consultan en una tabla separada. **Compras** ofrece una sola captura de tickets, también accesible desde el grupo del productor. **Capturar gasto** reúne gastos generales, gastos vinculados y borradores de Corte o Estiba.
+
+Con una cuenta de Dueño se verificó en navegador el inventario de un viaje con tres folios de dos productores, el acceso al mismo formulario desde un productor y los controles de asociación y borradores. Con el Encargado asignado se comprobó la consulta del inventario y la captura de gastos. Al entrar con la cuenta de otro negocio, el selector solo mostró su propio negocio. Pasó la compilación con Node.js 22.
+
+### Importes de gastos por viaje
+
+**Resumen** y **Gastos y chofer** muestran a los participantes autorizados los gastos generales aprobados, los aprobados por folio y los importes pendientes y devueltos. En Supabase local se comprobó que $100 generales y $210 por folio suman $310 aprobados y que los importes pendientes y devueltos quedan en sus respectivos renglones. La compilación pasó con Node.js 22.
+
+**Gastos por folio para Estibador.** Desde Resumen o Compras, el Estibador asignado puede consultar los gastos vinculados al ticket y su total aprobado. En Supabase local se comprobó que $210 aprobados por folio se suman al subtotal y que $50 pendientes y $100 generales quedan fuera de ese subtotal. Pasó la compilación con Node.js 22.
+
+### Viajes cancelados en el historial
+
+**Viajes → Historial de viajes** concentra los expedientes cancelados. Los enlaces operativos directos autorizados abren el histórico y la cancelación retira el viaje de las listas, selectores y reportes operativos. **Cobranza** identifica los viajes cancelados y enlaza a su histórico. En Supabase local se verificó que el viaje salga del reporte, que el saldo permanezca en Cobranza y que los movimientos se suspendan hasta resolver la revisión. La compilación pasó con Node.js 22.
+
 ## Pendientes de validación en navegador
 
+- Recorrer la cancelación directa y por aprobación, comprobar el acceso por enlace al historial y verificar el aislamiento entre negocios con cuentas de demostración.
+
+- Verificar la presentación de los importes por viaje con una sesión de Estibador asignado.
+
 - Recorrer de principio a fin la preparación, emisión y descarga del PDF de la remisión estimada a la empresa. La emisión, el reemplazo y la descarga ya se probaron por API.
+- Confirmar el diseño a 390 px, repetir las capturas con Estibador y probar el acceso directo al expediente con una cuenta de otro negocio.
 - Validar en navegador el borrador de Corte o Estiba, la propuesta y resolución de correcciones, y el detalle del cotejo de peso fiscal.
 - Recorrer la selección de finca y la captura de gastos generales y por folio en el navegador. Capturar y resolver un lote de gastos como Encargado asignado. La resolución, el rechazo atómico de un lote desactualizado y el resultado del motivo común ya se probaron por API.
 - Confirmar la visualización de un ticket cancelado y otro activo con el mismo folio en el historial de sus respectivos viajes. La reutilización y el historial ya se verificaron por API.

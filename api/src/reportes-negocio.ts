@@ -40,7 +40,7 @@ export async function reporteNegocio(sql:postgres.TransactionSql,negocio:string,
       cross join lateral(select sum(importe) importe from campo.gastos where viaje=t.id and estado='aprobado')g
       cross join lateral(select sum(importe) importe from campo.abonos_chofer where viaje=t.id)a
       cross join lateral(select sum(por_pagar) por_pagar,sum(total) documentado from campo.saldos_productor where viaje=t.id)sp
-      where t.business_id=${negocio}
+      where t.business_id=${negocio} and t.cancelado_en is null
     )
     select folio,cliente,fecha::text,estado,kg_comprados,kg_entregados,ventas,compras,gastos,flete_chofer,flete_cliente,
       ventas+flete_cliente-compras-gastos-flete_chofer utilidad,

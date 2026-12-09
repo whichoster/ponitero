@@ -106,6 +106,7 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
         case when e.datos_salida is not null and f.confirmado_en is not null then e.kg-f.kg end diferencia_salida_kg,
         coalesce(c.kg,0) kg_comprados, coalesce(c.importe,0) costo_compra,
         coalesce(g.total,0)+coalesce(traslado.gasto,0) gastos_aprobados, coalesce(g.pendientes,0) gastos_pendientes,
+        g.resumen_gastos,
         coalesce(a.total,0)+coalesce(traslado.abono,0) abonos_chofer
       from campo.trips t
       left join campo.resumen_traslados_viaje traslado on traslado.viaje=t.id
@@ -113,8 +114,18 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
       left join campo.tickets_fabrica f on f.viaje=t.id
       left join campo.remisiones_entrega e on e.viaje=t.id
       cross join lateral (select sum(kg) kg,sum(importe) importe from campo.compras where viaje=t.id and cancelada_en is null) c
-      cross join lateral (select sum(importe) filter(where estado='aprobado') total,
-        count(*) filter(where estado<>'aprobado') pendientes from campo.gastos where viaje=t.id) g
+      cross join lateral (
+        select sum(importe) filter(where estado='aprobado') total,
+          count(*) filter(where estado<>'aprobado') pendientes,
+          jsonb_build_object(
+            'generalesAprobados',coalesce(sum(importe) filter(where estado='aprobado' and ticket is null),0)::text,
+            'porFolioAprobados',coalesce(sum(importe) filter(where estado='aprobado' and ticket is not null),0)::text,
+            'aprobados',coalesce(sum(importe) filter(where estado='aprobado'),0)::text,
+            'pendientes',coalesce(sum(importe) filter(where estado='pendiente'),0)::text,
+            'devueltos',coalesce(sum(importe) filter(where estado='devuelto'),0)::text
+          ) resumen_gastos
+        from campo.gastos where viaje=t.id
+      ) g
       cross join lateral (select sum(importe) total from campo.abonos_chofer where viaje=t.id) a
       where t.id=${viaje}
     ), calculo as (
@@ -162,7 +173,14 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
       round(venta,2) venta, round(tope,2) tope_comercial, reserva,
       round(tope-reserva,2) tope_conservador, round((tope-reserva)*1000/kg,2) tope_por_tonelada
     from topes order by id`;
-  const compras = await sql`select * from campo.compras where cancelada_en is null and viaje=${viaje} order by productor,finca,folio`;
+  const compras = await sql`
+    select c.*,coalesce(g.aprobados,0)::text gastos_aprobados
+    from campo.compras c
+    left join (
+      select ticket,sum(importe) aprobados from campo.gastos
+      where viaje=${viaje} and ticket is not null and estado='aprobado' group by ticket
+    ) g on g.ticket=c.id
+    where c.cancelada_en is null and c.viaje=${viaje} order by c.productor,c.finca,c.folio`;
   const comprasCanceladas = await sql`select id,folio,productor,finca,variedad,kg,cancelada_en::text
     from campo.compras where viaje=${viaje} and cancelada_en is not null
     order by cancelada_en desc,id`;

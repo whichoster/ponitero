@@ -17,6 +17,7 @@ import { antecedentesCancelacion, gestionCancelacion, registrarCancelacion, resp
 import { guardarSaldo, guardarTraslado, moverSaldo, opcionesTraslado, saldosOperativos, trasladar } from './saldos-operativos';
 import { cargarXml, evidencia, expedienteFiscal, guardarEvidencia, guardarXml, relacionarXml, vincularXml } from './expediente-archivos';
 import { periodoReporte, reporteNegocio } from './reportes-negocio';
+import { avisosGastosVigentes } from './reportes-compra';
 import { cobro, estadoCobranza, registrarCobro } from './cobranza';
 
 function env(name: string) {
@@ -121,8 +122,8 @@ async function access(sql: Query, businessId: string, userId: string, write: boo
 }
 
 function gastosVisibles(gastos: postgres.Row[]) {
-  return gastos.map(({ id, ticket, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa_unitaria, motivo_resolucion }) =>
-    ({ id, ticket, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa_unitaria, motivo_resolucion }));
+  return gastos.map(({ id, ticket, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa, tarifa_unitaria, motivo_resolucion }) =>
+    ({ id, ticket, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa, tarifa_unitaria, motivo_resolucion }));
 }
 
 function conflict(error: unknown): never {
@@ -330,6 +331,7 @@ class CampoController {
       const trips = await sql`select t.id,t.reference,t.customer, case when ${canManageTrips} then t.apertura end apertura,
         (t.acuerdos is not null) as can_open,
         coalesce(t.apertura ? 'vehiculo', false) as vehicle_assigned, t.reasignado_en, t.cerrado_en, t.cancelado_en,
+        cancelacion.motivo motivo_cancelacion,cancelacion.email responsable_cancelacion,
         (t.cerrado_en is null and t.reasignado_en is null and t.cancelado_en is null) as can_assign_vehicle,
         coalesce((
           select jsonb_object_agg(key,value) from jsonb_each(coalesce(t.apertura,t.acuerdos))
@@ -338,7 +340,17 @@ class CampoController {
         case when ${canManageTrips} then
           array(select a.user_id from campo.assignments a where a.trip_id=t.id order by a.user_id)
         else array[]::uuid[] end assigned
-        from campo.trips t where t.business_id=${businessId} and
+        from campo.trips t
+        left join lateral (
+          select coalesce(a.details->>'reason',a.details->'datos'->>'motivo') motivo,u.email
+          from campo.audit a join auth.users u on u.id=a.actor_id
+          where t.cancelado_en is not null and a.business_id=t.business_id
+            and (not a.privado_super or ${role==='superadministrador'})
+            and ((a.action='cancelarViaje' and a.details->>'tripId'=t.id::text)
+              or (a.action='cancelacion_aprobar' and a.details->>'viaje'=t.id::text))
+          order by a.id desc limit 1
+        ) cancelacion on true
+        where t.business_id=${businessId} and
         (${canManageTrips} or exists (
           select 1 from campo.assignments a where a.trip_id=t.id and a.user_id=${user.id}
         )) order by t.created_at desc`;
@@ -845,7 +857,7 @@ class CampoController {
       const {role}=await access(sql,negocio,user.id);
       return sql`select s.id,s.viaje,t.reference,s.estado,s.motivo,s.motivo_resolucion,s.creada_en
         from campo.solicitudes_cancelacion s join campo.trips t on t.id=s.viaje
-        where t.business_id=${negocio} and
+        where t.business_id=${negocio} and t.cancelado_en is null and
           (${!esOperativo(role)} or s.solicitante=${user.id} or (${role==='encargado'} and exists(
             select 1 from campo.assignments a where a.trip_id=t.id and a.user_id=${user.id})))
         order by s.creada_en desc`;
@@ -914,16 +926,17 @@ class CampoController {
       return esOperativo(role) ? {
         beneficiario,
         borradoresGasto,
+        resumenGastos: result.resumen.resumen_gastos,
         permisos,
         sugerencias: result.sugerencias,
         gastos: permisos.revisarOperaciones ? result.gastos : gastosVisibles(result.gastos),
         resumen: { folio_compra: result.resumen.folio_compra, kg_pendientes: result.resumen.kg_pendientes,
           kg_comprados: result.resumen.kg_comprados, acuerdos: Boolean(result.resumen.acuerdos), cerrado_en: result.resumen.cerrado_en, reasignado_en: result.resumen.reasignado_en, cancelado_en: result.resumen.cancelado_en },
         comprasCanceladas: result.comprasCanceladas,
-        compras: result.compras.map(({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, tarifa }) =>
-          ({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version,
+        compras: result.compras.map(({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, tarifa, gastos_aprobados }) =>
+          ({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, gastos_aprobados,
             precio_pendiente: tarifa == null })),
-      } : { ...result, beneficiario, borradoresGasto, correccionesGasto };
+      } : { ...result, beneficiario, borradoresGasto, correccionesGasto, resumenGastos: result.resumen.resumen_gastos };
     });
   }
 
@@ -934,13 +947,7 @@ class CampoController {
     return db.begin(async sql => {
       const { role } = await access(sql, negocio, user.id);
       if (!esOperativo(role)) return [];
-      return sql`select r.ticket,r.datos,r.creado_en from campo.avisos_gastos_compra a
-        join campo.reportes_gastos_compra r on r.ticket=a.ticket
-        join campo.compras c on c.id=r.ticket
-        join campo.trips t on t.id=c.viaje
-        join campo.assignments asignacion on asignacion.trip_id=t.id and asignacion.user_id=a.destinatario
-        where a.destinatario=${user.id} and t.business_id=${negocio}
-        order by r.creado_en desc limit 100`;
+      return avisosGastosVigentes(sql, negocio, user.id);
     });
   }
 

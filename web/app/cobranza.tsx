@@ -8,7 +8,7 @@ import { fechaLocal } from './fecha-local';
 import { useEffect, useState, type FormEvent } from 'react';
 
 type Viaje = { id: string; reference: string; customer: string; producto: string; flete: string | null;
-  factura: string | null; remision: string | null; saldo_producto: string | null; saldo_flete: string | null };
+  cancelado_en?: string | null; revision_cancelacion?: string | null; factura: string | null; remision: string | null; saldo_producto: string | null; saldo_flete: string | null };
 type Linea = { viaje: string; referencia: string; saldo: string; importe: string; retencion: string };
 type Documento = { id: string; concepto: 'producto' | 'flete'; referencia: string; cliente: string;
   saldo: string; total: string; fecha: string; fecha_envio: string; adelanto_agrupado: string; lineas: Linea[]; ajustes?: { id:string; tipo:string; fecha:string; referencia?:string; motivo:string }[] };
@@ -71,9 +71,10 @@ function DatosMovimiento({ referencia = 'Referencia' }: { referencia?: string })
   </>;
 }
 
-export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,ruta,obtener }: {
+export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrirHistorial,ruta,obtener }: {
   viajeFiltrado: string;
   limpiarFiltro: () => void;
+  abrirHistorial: (id: string) => void;
   cargar: () => Promise<EstadoCobranza>;
   ruta:string; obtener:(ruta:string)=>Promise<Blob>;
   registrar: (datos: object) => Promise<unknown>;
@@ -117,7 +118,7 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,ruta,
   const documento = estado?.documentos.find(item => item.id === documentoId);
   const descuentoAgrupado = fondo?.tipo === 'adelanto' && documento?.concepto === 'flete';
   const clientes = [...new Set((estado?.viajes ?? []).map(viaje => viaje.customer))];
-  const elegibles = (estado?.viajes ?? []).filter(v => v.customer === clienteViajes &&
+  const elegibles = (estado?.viajes ?? []).filter(v => v.customer === clienteViajes && (!v.cancelado_en || v.revision_cancelacion==='resuelta') &&
     (concepto === 'producto' ? !v.factura && Number(v.producto) > 0 : !v.remision && Number(v.flete) > 0));
   const viajesVisibles = estado?.viajes.filter(viaje => !viajeFiltrado || viaje.id === viajeFiltrado) ?? [];
   const disponibles = estado?.fondos.filter(item => Number(item.saldo) > 0) ?? [];
@@ -137,10 +138,14 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,ruta,
         {viajeFiltrado && <button type="button" className="secondary" onClick={limpiarFiltro}>Ver todos los viajes</button>}
         {viajesVisibles.length === 0 && <p>Los viajes aparecen cuando se confirma su recepción.</p>}
         <TablaRegistros nombre="Saldos por viaje" compacta columnas={['Viaje',{ titulo:'Cliente',detalle:true },
-          { titulo:'Piña',numero:true },{ titulo:'Flete',numero:true }]}
+          { titulo:'Piña',numero:true },{ titulo:'Flete',numero:true },'Estado']}
           filas={viajesVisibles.map(viaje=>({ id:viaje.id,celdas:[viaje.reference,viaje.customer,
             pesos(viaje.saldo_producto ?? viaje.producto)+(viaje.factura ? '' : ' por facturar'),
-            pesos(viaje.saldo_flete ?? viaje.flete)+(viaje.remision || !Number(viaje.flete) ? '' : ' por solicitar')] }))} />
+            pesos(viaje.saldo_flete ?? viaje.flete)+(viaje.remision || !Number(viaje.flete) ? '' : ' por solicitar'),
+            viaje.cancelado_en ? viaje.revision_cancelacion==='pendiente' || viaje.revision_cancelacion==='ajuste_solicitado'
+              ? 'Viaje cancelado · Movimientos suspendidos' : 'Viaje cancelado' : null],
+            acciones:viaje.cancelado_en && <button type="button" className="secondary"
+              onClick={()=>abrirHistorial(viaje.id)}>Abrir histórico</button> }))} />
       </section>
       <section id="cobranza-documentos" hidden={seccion !== 'documentos'} aria-labelledby="titulo-documentos">
         <h4 id="titulo-documentos">Facturas y remisiones de flete</h4>

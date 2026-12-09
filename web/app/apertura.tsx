@@ -2,6 +2,7 @@
 
 import { fechaLocal } from './fecha-local';
 
+import { TablaRegistros } from './tabla-registros';
 import { Volver } from './volver';
 import type { FichaOperativa } from './gestion-negocio';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
@@ -22,7 +23,12 @@ export function confirmarSalida() {
     window.confirm('Hay datos sin guardar. ¿Quieres salir y descartar la captura?');
 }
 
-export function DatosDelViaje({ datos }: { datos: DatosApertura }) {
+export function DatosDelViaje({ datos, tabla = false }: { datos: DatosApertura; tabla?: boolean }) {
+  if (tabla) return <TablaRegistros nombre="Datos del viaje" compacta columnas={['Dato','Valor']}
+    filas={[['reference','Folio del viaje'], ...campos].flatMap(([nombre, etiqueta]) => {
+      const valor = datos[nombre as keyof DatosApertura];
+      return valor ? [{id:nombre,celdas:[etiqueta.replace(' (opcional)', ''),valor]}] : [];
+    })} />;
   return <dl>{datos.reference && <div><dt>Folio del viaje</dt><dd>{datos.reference}</dd></div>}{campos.map(([nombre, etiqueta]) => datos[nombre] && <div key={nombre}>
     <dt>{etiqueta.replace(' (opcional)', '')}</dt><dd>{datos[nombre]}</dd>
   </div>)}</dl>;

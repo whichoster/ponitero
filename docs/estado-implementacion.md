@@ -168,9 +168,13 @@ Se aplicó la migración local. Con una transacción revertida se verificaron do
 
 El 11 de diciembre de 2026 se probó con un viaje sintético de Piñas del Sur. Desde el navegador se seleccionó el segundo ticket como folio principal, se emitió la remisión por 22,000 kg, se descargó el original y se reemplazó con motivo. La vista conservó el mismo folio y distinguió la versión vigente de la reemplazada. Una cuenta de Fruta de la Costa que abrió el enlace directo en navegador solo vio su propio negocio. Por API se verificó que ambos PDF fueran distintos, que el histórico coincidiera con el original descargado y que otro negocio recibiera 404 en el expediente, las notas, la remisión y ambos PDF.
 
-## Pendientes de validación en navegador
+### Validación de cancelaciones en localhost
 
-- Recorrer la cancelación directa y por aprobación, comprobar el acceso por enlace al historial y verificar el aislamiento entre negocios con cuentas de demostración.
+El 11 de diciembre de 2026 se probaron dos viajes sintéticos en el navegador con una cuenta de Superadministrador de demostración. La cancelación directa trasladó el expediente al historial. El segundo viaje se mantuvo abierto mientras su solicitud de prueba estaba pendiente y pasó al historial al aprobarla. El expediente conservó el motivo de resolución y mostró la suspensión de pagos y cobros por revisión financiera pendiente.
+
+Ambos viajes aparecieron en **Viajes → Historial de viajes**. El enlace operativo anterior abrió el histórico para la cuenta autorizada. Con una cuenta de otro negocio, el mismo enlace quedó sin expediente visible. La API devolvió 404 para el expediente operativo y el detalle de cancelación de ambos viajes.
+
+## Pendientes de validación en navegador
 
 - Verificar la presentación de los importes por viaje con una sesión de Estibador asignado.
 

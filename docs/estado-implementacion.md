@@ -178,9 +178,12 @@ Ambos viajes aparecieron en **Viajes → Historial de viajes**. El enlace operat
 
 El 11 de diciembre de 2026 se verificó en localhost, con una cuenta de demostración y un viaje de QA ya asignado, que **Resumen** y **Gastos y chofer** mostraron $310.00 aprobados para pago ($100.00 generales y $210.00 por folio) y $140.00 pendientes de revisión. En **Resumen** y **Compras**, el folio `C-QA-MOVIL-001` mostró $210.00 de Canastos aprobados y $50.00 de Escalera pendientes. El folio `C-QA-ORIGEN` mostró $90.00 de Canastos pendientes y $0.00 aprobados. En **Gastos registrados** también se comprobó la asociación de los gastos generales y por folio.
 
+### Captura móvil con Estibador e ingreso por enlace directo
+
+En localhost, con un ancho real de 390 px y una cuenta de Estibador asignado con permisos de captura, se guardó el ticket sintético `C-3912611` de 10,000 kg. En **Gastos y chofer** se guardaron $100.00 de Estiba como gasto general y $4,500.00 de Corte por folio a $450.00 por tonelada. La vista y la API confirmaron ambos registros pendientes de revisión, por $4,600.00. Con una cuenta de otro negocio, el enlace directo quedó sin expediente visible y la API devolvió 404.
+
 ## Pendientes de validación en navegador
 
-- Confirmar el diseño a 390 px, repetir las capturas con Estibador y probar el acceso directo al expediente con una cuenta de otro negocio.
 - Validar en navegador el borrador de Corte o Estiba, la propuesta y resolución de correcciones, y el detalle del cotejo de peso fiscal.
 - Recorrer la selección de finca y la captura de gastos generales y por folio en el navegador. Capturar y resolver un lote de gastos como Encargado asignado. La resolución, el rechazo atómico de un lote desactualizado y el resultado del motivo común ya se probaron por API.
 - Confirmar la visualización de un ticket cancelado y otro activo con el mismo folio en el historial de sus respectivos viajes. La reutilización y el historial ya se verificaron por API.

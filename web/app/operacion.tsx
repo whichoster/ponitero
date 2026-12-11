@@ -28,6 +28,8 @@ type Expediente = {
   tarifas?: Fila[];
   sugerencias?: Fila[];
   borradoresGasto?: Fila[];
+  borradoresCierre?: { borradores: Fila[]; huella: string | null };
+  descarteCierre?: { borradores: Fila[]; responsable: string; fecha: string; motivo: string };
   correccionesGasto?: Fila[];
   abonos?: Fila[];
   recepcion?: Fila;
@@ -494,6 +496,13 @@ function InventarioGastos({ nombre, gastos, ticket }: { nombre: string; gastos: 
       ['Total aprobado',null,null,null,pesos.format(Number(ticket.gastos_aprobados))]} />;
 }
 
+function TablaBorradoresCierre({ nombre, borradores }: { nombre: string; borradores: Fila[] }) {
+  return <TablaRegistros nombre={nombre} compacta columnas={['Concepto','Beneficiario',
+    {titulo:'Fecha del borrador',detalle:true},{titulo:'Tarifa por tonelada',numero:true}]}
+    filas={borradores.map(borrador=>({id:borrador.id!,celdas:[borrador.concepto,borrador.beneficiario,
+      borrador.fecha?.slice(0,10),pesos.format(Number(borrador.tarifa))]}))} />;
+}
+
 export function Operacion({ cargar, registrar, administra, encargados, asignado, reasignar,
   aperturaViaje, vehiculo, abrirCobranza, facturacion, claveBorrador, catalogo, notas, seccionInicial = 'resumen' }: {
   seccionInicial?: SeccionViaje;
@@ -921,7 +930,17 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
               salida ? ['precio','Precio de venta por tonelada','decimal'] : ['venta','Importe confirmado de producto (MXN)','decimal'],
               datos.recepcion ? motivo : ['motivo','Motivo de ajuste','opcional']]} />}
           <details className="accion"><summary>Cerrar operación</summary>
-            <Formulario titulo="Cerrar" etiquetaGuardar="Confirmar cierre" accion="cierre" enviar={enviar} campos={[motivo]} />
+            {!cerrado && !reasignado && <Formulario titulo="Cerrar" etiquetaGuardar="Confirmar cierre"
+              accion="cierre" enviar={enviar}
+              campos={[datos.borradoresCierre?.huella ? ['motivo','Motivo del cierre y descarte'] : motivo]}>
+              {datos.borradoresCierre?.huella && <fieldset>
+                <legend>Borradores de Corte y Estiba</legend>
+                <TablaBorradoresCierre nombre="Borradores por descartar" borradores={datos.borradoresCierre.borradores} />
+                <label><input type="checkbox" name="confirmarDescarte" required
+                  key={datos.borradoresCierre.huella} value={datos.borradoresCierre.huella} />
+                  Descartar estos borradores al cerrar el viaje</label>
+              </fieldset>}
+            </Formulario>}
             <details className="accion"><summary>Reasignar como nueva solicitud</summary>
               <form className="captura" onSubmit={async event => {
                 event.preventDefault();
@@ -955,6 +974,13 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
             </details>
           </details>
         </>}
+          {datos.descarteCierre && <details><summary>Historial de borradores descartados</summary>
+            <p>{datos.descarteCierre.responsable} · {new Date(datos.descarteCierre.fecha).toLocaleString('es-MX',{
+              timeZone:'America/Mexico_City',
+            })}</p>
+            <p>Motivo {datos.descarteCierre.motivo}</p>
+            <TablaBorradoresCierre nombre="Borradores descartados" borradores={datos.descarteCierre.borradores} />
+          </details>}
       </section>
       <section className="seccion-viaje" hidden={seccion !== 'cobranza'}>
         <h4>Cobranza del viaje</h4>

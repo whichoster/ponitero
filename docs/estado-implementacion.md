@@ -153,7 +153,6 @@ Con una cuenta de Dueño se verificó en navegador el inventario de un viaje con
 
 ## Pendientes funcionales
 
-- **Borradores de gastos al cierre.** El cierre comprueba la recepción y los gastos enviados. Queda pendiente permitir a Administración o al Dueño descartar borradores con motivo y registrar el descarte en el historial.
 - **Cobranza.** Los ajustes de factura, aplicaciones y devoluciones están disponibles. Queda pendiente la reversión o anulación general de movimientos.
 
 ### Remisiones y costos vinculados al ticket
@@ -201,5 +200,9 @@ En localhost se canceló el ticket `C-3912614` de 8,000 kg en un viaje sintétic
 Se aplicó la migración en Supabase local. Con un Encargado asignado, el navegador calculó 10,000 kg netos a partir de 15,250 kg brutos, 5,000 kg de tara y 250 kg de descuentos. La API rechazó 9,999 kg como neto impreso y permitió guardar 10,000 kg. El folio `C-5912611` mostró $45,000.00 de estimación en Compras y Resumen con una tarifa sugerida de $4,500.00 por tonelada. Tras aprobar $5,000.00 por tonelada, el importe de compra fue $50,000.00 y la estimación siguió en $45,000.00.
 
 Por API se verificó que una corrección a 9,800 kg recalcula la estimación a $44,100.00 con el precio sugerido guardado y el importe aprobado a $49,000.00. Un ticket anterior siguió disponible con su peso neto y sin estimación guardada. La cuenta de otro negocio recibió 404. La compilación pasó con Node.js 22.
+
+### Descarte de borradores al cerrar un viaje
+
+En localhost, una cuenta de Dueño revisó dos borradores de Corte y Estiba de distintas cuentas, confirmó el descarte con motivo y cerró el viaje. El expediente cerrado mostró los dos registros en **Historial de borradores descartados**, con responsable, fecha y motivo. El costo de gastos aprobados permaneció en $0.00. La API rechazó el motivo ausente y la confirmación ausente o desactualizada, conservando el viaje abierto y sus borradores en los tres intentos. También se comprobó el bloqueo de una cuenta de otro negocio. La compilación pasó con Node.js 22.
 
 Consulta las reglas y los criterios de aceptación en el [análisis funcional](analisis-funcional.md).

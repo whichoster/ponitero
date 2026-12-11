@@ -94,7 +94,7 @@ export const operacion = z.discriminatedUnion('accion', [
   z.object({ accion: z.literal('abono'), fecha: z.iso.date(), importe: dinero.refine(x => Number(x) > 0), referencia: texto }),
   z.object({ accion: z.literal('cancelarViaje'), motivo: texto }),
   z.object({ accion: z.literal('cancelarCompra'), ticket: z.uuid(), motivo: texto }),
-  z.object({ accion: z.literal('cierre'), motivo: texto }),
+  z.object({ accion: z.literal('cierre'), motivo: texto, confirmarDescarte: z.string().regex(/^[a-f0-9]{32}$/).optional() }),
 ]);
 
 export async function expediente(sql: Sql, viaje: string, incluirTarifas = true) {
@@ -220,6 +220,13 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
     where c.viaje=${viaje} and c.cancelada_en is null
     order by c.id,r.concepto,case r.ambito when 'viaje' then 1 when 'finca' then 2 else 3 end` : [];
   return { resumen, planes, compras, comprasCanceladas, remisiones, gastos, abonos, recepcion, entrega, ticketFabrica, tarifas, sugerencias };
+}
+
+export async function borradoresAlCierre(sql: Sql, viaje: string) {
+  const [estado] = await sql`select coalesce(jsonb_agg(to_jsonb(b) order by b.id),'[]'::jsonb) borradores,
+    md5(jsonb_agg(to_jsonb(b) order by b.id)::text) huella
+    from campo.borradores_gasto b where b.viaje=${viaje}`;
+  return estado;
 }
 
 export async function registrarOperacion(
@@ -606,8 +613,18 @@ export async function registrarOperacion(
       if (!estado.confirmado || estado.pendiente) {
         throw new ConflictException('Confirma la recepción y aprueba todos los gastos para cerrar.');
       }
-      await sql`update campo.trips set cerrado_en=now() where id=${viaje}`;
-      break;
+      const { huella } = await borradoresAlCierre(sql, viaje);
+      if (huella !== (datos.confirmarDescarte ?? null)) {
+        throw new ConflictException(huella && !datos.confirmarDescarte
+          ? 'Confirma el descarte de los borradores de Corte y Estiba para cerrar el viaje.'
+          : 'Los borradores cambiaron. Recarga el expediente antes de confirmar el cierre.');
+      }
+      const borradoresDescartados = huella
+        ? await sql`delete from campo.borradores_gasto where viaje=${viaje}
+          returning id,actor,fecha::text,concepto,beneficiario,tarifa::text`
+        : [];
+      const [cierre] = await sql`update campo.trips set cerrado_en=now() where id=${viaje} returning cerrado_en`;
+      return { ...cierre, borradoresDescartados };
     }
   }
   return datos;

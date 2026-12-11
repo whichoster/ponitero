@@ -10,7 +10,7 @@ import { createClient } from '@supabase/supabase-js';
 import postgres from 'postgres';
 import { z } from 'zod';
 import { apertura, acuerdosDeApertura, crearViaje, vehiculo, verificarPlacas } from './apertura';
-import { expediente, operacion, registrarOperacion } from './operacion';
+import { borradoresAlCierre, expediente, operacion, registrarOperacion } from './operacion';
 import { borradorRemision, cargaRemision, fichaFacturacion, pdfRemision } from './facturacion';
 import { documentosCompra, guardarRemisionCompra, operacionRemisionCompra } from './remisiones-compra';
 import { antecedentesCancelacion, gestionCancelacion, registrarCancelacion, respaldosRevision } from './cancelaciones';
@@ -921,6 +921,15 @@ class CampoController {
       const beneficiario = esOperativo(role) ? user.email ?? '' : asignado?.email ?? '';
       const borradoresGasto = await sql`select id,fecha::text,beneficiario,concepto,tarifa
         from campo.borradores_gasto where viaje=${viaje} and actor=${user.id} order by concepto`;
+      const borradoresCierre = esOperativo(role) ? null : await borradoresAlCierre(sql, viaje);
+      const [descarteCierre] = !esOperativo(role) && actual.cerrado_en ? await sql`
+        select u.email responsable,a.created_at fecha,a.details->>'reason' motivo,
+          a.details->'cambios'->'borradoresDescartados' borradores
+        from campo.audit a join auth.users u on u.id=a.actor_id
+        where a.business_id=${negocio} and a.action='cierre' and a.details->>'tripId'=${viaje}
+          and (not a.privado_super or ${role==='superadministrador'})
+          and a.details->'cambios'->'borradoresDescartados' <> '[]'::jsonb
+        order by a.id desc limit 1` : [];
       const correccionesGasto = esOperativo(role) ? [] : await sql`select c.* from campo.correcciones_gasto c
         join campo.gastos g on g.id=c.gasto where g.viaje=${viaje} order by c.propuesto_en desc`;
       return esOperativo(role) ? {
@@ -937,7 +946,7 @@ class CampoController {
           ({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, gastos_aprobados, bruto, tara, descuentos,
             ...(permisos.revisarOperaciones && { precio_sugerido, importe_estimado }),
             precio_pendiente: tarifa == null })),
-      } : { ...result, beneficiario, borradoresGasto, correccionesGasto, resumenGastos: result.resumen.resumen_gastos };
+      } : { ...result, beneficiario, borradoresGasto, correccionesGasto, borradoresCierre, descarteCierre, resumenGastos: result.resumen.resumen_gastos };
     });
   }
 

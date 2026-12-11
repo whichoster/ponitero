@@ -188,9 +188,14 @@ En localhost, con un ancho real de 390 px y una cuenta de Estibador asignado con
 - **Corrección de gastos.** Una cuenta de Superadministrador propuso ajustar un gasto de Agua de $100.00 a $125.00. El importe vigente permaneció en $100.00 hasta que la cuenta de Dueño aprobó la corrección. La tabla mostró $125.00 y el detalle conservó el motivo.
 - **Cotejo fiscal.** El detalle del CFDI de prueba mostró 7,505 kg facturados, 7,500 kg confirmados en planta y 5 kg de diferencia. El estado se mostró como **Diferencia pendiente de conciliación**.
 
+### Captura y revisión por lote con Encargado asignado
+
+En localhost, el Encargado asignado al viaje sintético seleccionó **Finca QA Lote Encargado** y comprobó que se mostrara el productor vinculado. Guardó el folio `C-3912613` por 8,000 kg, capturó $125.00 de Estiba como gasto general y $3,600.00 de Corte por folio a $450.00 por tonelada. El lote mostró dos gastos por $3,725.00.
+
+La API rechazó la autoaprobación porque había otra persona autorizada. El Encargado devolvió el lote y en el navegador se comprobaron el estado **Devuelto** y el mismo motivo en ambos registros.
+
 ## Pendientes de validación en navegador
 
-- Recorrer la selección de finca y la captura de gastos generales y por folio en el navegador. Capturar y resolver un lote de gastos como Encargado asignado. La resolución, el rechazo atómico de un lote desactualizado y el resultado del motivo común ya se probaron por API.
 - Confirmar la visualización de un ticket cancelado y otro activo con el mismo folio en el historial de sus respectivos viajes. La reutilización y el historial ya se verificaron por API.
 
 Consulta las reglas y los criterios de aceptación en el [análisis funcional](analisis-funcional.md).

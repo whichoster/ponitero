@@ -599,7 +599,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
               contenido:<InventarioGastos nombre={`Gastos de ${ticket.folio}`} ticket={ticket}
                 gastos={(datos.gastos ?? []).filter(gasto=>gasto.ticket===ticket.id)} />}))}
             total={['Total activo',null,null,null,resumen.kg_comprados]} />
-          {!!datos.comprasCanceladas?.length && <button type="button" className="secondary" onClick={()=>{
+          {!!(datos.compras.length || datos.comprasCanceladas?.length) && <button type="button" className="secondary" onClick={()=>{
             setSeccion('compras');
             requestAnimationFrame(()=>{
               const historial = document.getElementById('historial-tickets');
@@ -632,11 +632,11 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
       </section>
       <section className="seccion-viaje" hidden={seccion !== 'compras'}>
         <h4>Compras</h4>
-        {!!datos.comprasCanceladas?.length && <details id="historial-tickets"><summary>Historial de tickets</summary>
+        {!!(datos.compras.length || datos.comprasCanceladas?.length) && <details id="historial-tickets"><summary>Historial de tickets</summary>
           <TablaRegistros nombre="Historial de tickets" compacta columnas={['Folio de compra','Estado',
             { titulo:'Viaje',detalle:true },{ titulo:'Productor',detalle:true },{ titulo:'Finca',detalle:true },
             { titulo:'Variedad',detalle:true },{ titulo:'Kilos',numero:true },{ titulo:'Fecha de cancelación',detalle:true }]}
-            filas={[...datos.compras,...datos.comprasCanceladas].map(ticket=>({ id:ticket.id!,celdas:[
+            filas={[...datos.compras,...(datos.comprasCanceladas ?? [])].map(ticket=>({ id:ticket.id!,celdas:[
               ticket.folio,ticket.cancelada_en ? 'Cancelado' : 'Activo',aperturaViaje?.reference || resumen.folio_compra,
               ticket.productor,ticket.finca,ticket.variedad,ticket.kg,
               ticket.cancelada_en ? new Date(ticket.cancelada_en).toLocaleDateString('es-MX',{ timeZone:'America/Mexico_City' }) : null,

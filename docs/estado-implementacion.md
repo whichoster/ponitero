@@ -194,8 +194,8 @@ En localhost, el Encargado asignado al viaje sintético seleccionó **Finca QA L
 
 La API rechazó la autoaprobación porque había otra persona autorizada. El Encargado devolvió el lote y en el navegador se comprobaron el estado **Devuelto** y el mismo motivo en ambos registros.
 
-## Pendientes de validación en navegador
+### Historial de un folio reutilizado
 
-- Confirmar la visualización de un ticket cancelado y otro activo con el mismo folio en el historial de sus respectivos viajes. La reutilización y el historial ya se verificaron por API.
+En localhost se canceló el ticket `C-3912614` de 8,000 kg en un viaje sintético y se reutilizó el folio para un ticket de 9,000 kg en otro viaje del mismo negocio. El historial del viaje original mostró **Cancelado** con la fecha de cancelación. El historial del segundo mostró **Activo**. Cada historial mostró solo su propio ticket. Se ajustó la interfaz para que **Historial de tickets** también se abra en viajes que solo tienen tickets activos.
 
 Consulta las reglas y los criterios de aceptación en el [análisis funcional](analisis-funcional.md).

@@ -21,7 +21,7 @@ export const fichaFacturacion = z.object({
   }
 });
 export const borradorRemision = z.object({
-  emisorId: z.uuid(), clienteId: z.uuid().optional(), emisor: fichaFiscal, cliente: fichaFiscal,
+  ticketPrincipal: z.uuid().optional(), emisorId: z.uuid(), clienteId: z.uuid().optional(), emisor: fichaFiscal, cliente: fichaFiscal,
   fecha: z.iso.date(), lugar: requerido, orden: opcional, concepto: requerido,
   identificador: opcional, descripcion: opcional, vehiculo: opcional, placas: opcional,
   conductor: opcional, identificacion: opcional, origen: opcional, brix: opcional,
@@ -39,7 +39,9 @@ export async function cargaRemision(sql: postgres.TransactionSql, viaje: string,
       jsonb_agg(jsonb_build_object('variedad',variedad,'kg',kg::text,
         'importe',round(kg*${tarifa}::numeric/1000,2)::text) order by variedad) variedades,
       (sum(round(kg*${tarifa}::numeric/1000,2)))::text importe,
-      (${tarifa}::numeric/1000)::text precio
+      (${tarifa}::numeric/1000)::text precio,
+      (select jsonb_agg(jsonb_build_object('id',id,'folio',folio,'variedad',variedad,'kg',kg::text) order by folio)
+        from campo.compras where viaje=${viaje} and cancelada_en is null) comprobantes
     from variedades`;
   return carga;
 }
@@ -67,7 +69,8 @@ function letras(n: number): string {
 const dinero = new Intl.NumberFormat('es-MX', { style:'currency', currency:'MXN' });
 const kilos = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 3 });
 type Impreso = z.infer<typeof borradorRemision> & { folio: string; total: string; precio: string;
-  partidas: { variedad: string; kg: string; importe: string }[] };
+  partidas: { variedad: string; kg: string; importe: string }[];
+  comprobantes?: {folio:string;kg:string;variedad:string}[] };
 
 type ImpresoCompra = { fecha: string; folio: string; total: string; productor: string; viaje: string;
   tickets: { folio:string; finca:string; variedad:string; kg:string; tarifa:string; importe:string }[] };
@@ -149,6 +152,10 @@ export function pdfRemision(nota: Impreso | ImpresoCompra): Promise<Buffer> {
     } else {
       const precio = formatoPrecio.format(Number(nota.precio));
       for (const partida of nota.partidas) fila([partida.variedad,kilos.format(Number(partida.kg)),'$'+precio,dinero.format(Number(partida.importe))]);
+      for (const ticket of nota.comprobantes ?? []) {
+        if (pdf.y>710) pdf.addPage();
+        linea('Ticket de origen',`${ticket.folio} · ${ticket.variedad} · ${kilos.format(Number(ticket.kg))} kg`);
+      }
       if (nota.anotaciones) { pdf.moveDown(); linea('Anotaciones',nota.anotaciones); }
     }
     const [entero,centavos='00'] = nota.total.split('.');

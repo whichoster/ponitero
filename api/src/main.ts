@@ -1165,7 +1165,7 @@ class CampoController {
       await this.verifyTrip(sql,negocio,viaje,user.id,role);
       return sql`select 'entrega' tipo,folio id,folio,fecha::text,case when datos_salida is null then 'Histórica' else 'Vigente' end estado,pdf is not null archivo,null::text motivo
         from campo.remisiones_entrega where viaje=${viaje}
-        union all select 'entrega',folio,folio,(documento->>'fecha'),'Reemplazada',pdf is not null,motivo
+        union all select 'entrega',id::text,folio,(documento->>'fecha'),'Reemplazada',pdf is not null,motivo
         from campo.remisiones_entrega_historial where viaje=${viaje}
         union all select 'compra',d.id::text,d.folio,d.fecha::text,
           case when exists(select 1 from campo.documentos_compra n where n.anterior=d.id)
@@ -1253,14 +1253,16 @@ class CampoController {
       const { role } = await access(sql, negocio, user.id, true);
       await this.verifyTrip(sql, negocio, viaje, user.id, role);
       const [borrador] = await sql`select datos from campo.borradores_remision where viaje=${viaje}`;
-      const [emitida] = await sql`select folio,pdf is not null tiene_pdf,datos_salida->'fiscal' fiscal,
+      const [emitida] = await sql`select folio,version,pdf is not null tiene_pdf,datos_salida->'fiscal' fiscal,
           exists(select 1 from campo.lineas_cobro where viaje=${viaje} and concepto='producto') facturada
         from campo.remisiones_entrega where viaje=${viaje}`;
-      const historial = await sql`select folio,reemplazo,motivo,pdf is not null tiene_pdf from campo.remisiones_entrega_historial
+      const historial = await sql`select id,folio,version,reemplazo,motivo,pdf is not null tiene_pdf from campo.remisiones_entrega_historial
         where viaje=${viaje} order by fecha desc`;
       const cargas = await sql`select variedad,sum(kg)::text kg from campo.compras
         where viaje=${viaje} and cancelada_en is null and peso_confirmado_en is not null group by variedad order by variedad`;
-      return { borrador: borrador?.datos ?? null, emitida: emitida ?? null, historial, cargas };
+      const tickets = await sql`select id,folio,variedad,kg::text from campo.compras
+        where viaje=${viaje} and cancelada_en is null and peso_confirmado_en is not null order by folio`;
+      return { borrador: borrador?.datos ?? null, emitida: emitida ?? null, historial, cargas, tickets };
     });
   }
 
@@ -1272,15 +1274,15 @@ class CampoController {
     const viaje = parse(uuid, tripId);
     const entrada = parse(z.object({
       accion: z.enum(['guardar','vistaPrevia','emitir','reemplazar']),
-      nota: borradorRemision, folioAnterior: z.string().optional(), motivo: reasonInput.optional(),
+      nota: borradorRemision, folioAnterior: z.string().optional(), versionAnterior:z.number().int().positive().optional(), motivo: reasonInput.optional(),
     }), body);
     const resultado = await db.begin(async sql => {
       const { role } = await access(sql, negocio, user.id, true, entrada.accion === 'reemplazar');
       await this.verifyTrip(sql, negocio, viaje, user.id, role);
       const [viajeActual] = await sql`select acuerdos,cerrado_en,reasignado_en,cancelado_en
         from campo.trips where id=${viaje} for update`;
-      const [actual] = await sql`select folio,fecha::text,kg::text,datos_salida,pdf from campo.remisiones_entrega where viaje=${viaje}`;
-      const { accion, nota, folioAnterior, motivo } = entrada;
+      const [actual] = await sql`select folio,version,fecha::text,kg::text,datos_salida,pdf from campo.remisiones_entrega where viaje=${viaje}`;
+      const { accion, nota, folioAnterior, versionAnterior, motivo } = entrada;
       if (accion === 'emitir' && actual?.pdf) return { folio: actual.folio };
       if (viajeActual.cancelado_en || viajeActual.reasignado_en || !viajeActual.acuerdos) {
         throw new ConflictException('El viaje requiere acuerdos vigentes para preparar la remisión.');
@@ -1288,11 +1290,11 @@ class CampoController {
       if (accion === 'reemplazar') {
         const [reintento] = await sql`select reemplazo from campo.remisiones_entrega_historial
           where viaje=${viaje} and folio=${folioAnterior ?? null} and actor=${user.id}
-          and motivo=${motivo ?? null} and solicitud=${sql.json(nota)}`;
+          and version=${versionAnterior ?? 1} and motivo=${motivo ?? null} and solicitud=${sql.json(nota)}`;
         if (reintento) return { folio:reintento.reemplazo };
         const [facturado] = await sql`select 1 from campo.lineas_cobro where viaje=${viaje} and concepto='producto'`;
         if (facturado) throw new ConflictException('La remisión respalda un CFDI. Registra la corrección en Cobranza.');
-        if (!actual?.datos_salida?.fiscal || actual.folio !== folioAnterior || !motivo) {
+        if (!actual?.datos_salida?.fiscal || actual.folio !== folioAnterior || actual.version !== (versionAnterior ?? 1) || !motivo) {
           throw new ConflictException('Recarga la remisión vigente e indica el motivo del reemplazo.');
         }
       } else if (actual && !(accion === 'vistaPrevia' && actual.datos_salida?.fiscal && actual.folio === folioAnterior)) {
@@ -1308,6 +1310,10 @@ class CampoController {
       }
       parse(fichaFacturacion, { tipo:'emisor',datos:nota.emisor,activa:true,predeterminada:false });
       if (accion === 'guardar') {
+        if (nota.ticketPrincipal && !(await sql`select 1 from campo.compras where viaje=${viaje}
+          and id=${nota.ticketPrincipal} and cancelada_en is null and peso_confirmado_en is not null`).length) {
+          throw new BadRequestException('Elige un ticket confirmado del viaje.');
+        }
         await sql`insert into campo.borradores_remision(viaje,datos) values(${viaje},${sql.json(nota)})
           on conflict (viaje) do update set datos=excluded.datos`;
         return { guardado: true };
@@ -1316,27 +1322,31 @@ class CampoController {
         throw new BadRequestException('El reemplazo conserva el precio y los kilos de la remisión emitida.');
       }
       const carga = actual ? { confirmado:true, kg:actual.kg, importe:actual.datos_salida.importe,
-        variedades:actual.datos_salida.variedades, precio:actual.datos_salida.precio } : await cargaRemision(sql, viaje, nota.tarifa);
+        variedades:actual.datos_salida.variedades, precio:actual.datos_salida.precio, comprobantes:actual.datos_salida.comprobantes } : await cargaRemision(sql, viaje, nota.tarifa);
       if (!carga.confirmado) throw new BadRequestException('Confirma el peso de todos los tickets de origen.');
-      let folio = 'VISTA PREVIA';
-      if (accion !== 'vistaPrevia') {
-        const [contador] = await sql`insert into campo.consecutivos_remision_entrega(negocio,ultimo) values(${negocio},1)
-          on conflict (negocio) do update set ultimo=campo.consecutivos_remision_entrega.ultimo+1 returning ultimo::text`;
-        folio = 'F-' + contador.ultimo;
+      const comprobantes = (carga.comprobantes ?? []) as {id:string;folio:string;variedad:string;kg:string}[];
+      const principal = comprobantes.find(ticket=>ticket.id===nota.ticketPrincipal);
+      if (!actual && !principal) throw new BadRequestException('Elige el Folio de compra principal entre los tickets de la carga.');
+      if (actual && nota.ticketPrincipal !== actual.datos_salida.fiscal.ticketPrincipal) {
+        throw new BadRequestException('El reemplazo conserva el ticket principal de la remisión emitida.');
       }
-      const pdf = await pdfRemision({ ...nota, folio, partidas:carga.variedades, total:carga.importe, precio:carga.precio });
+      const folio = actual?.folio ?? principal!.folio;
+      const pdf = await pdfRemision({ ...nota, folio, partidas:carga.variedades, total:carga.importe, precio:carga.precio, comprobantes });
       if (accion === 'vistaPrevia') return { pdf };
       const salida = { cliente:nota.cliente.razon, producto:nota.concepto, tarifa:nota.tarifa, importe:carga.importe,
-        variedades:carga.variedades, placas:nota.placas, chofer:nota.conductor, precio:carga.precio, fiscal:nota };
+        variedades:carga.variedades, placas:nota.placas, chofer:nota.conductor, precio:carga.precio, comprobantes, fiscal:nota };
       if (actual && motivo) {
-        await sql`insert into campo.remisiones_entrega_historial(viaje,folio,reemplazo,motivo,actor,documento,pdf,solicitud)
+        await sql`insert into campo.remisiones_entrega_historial(viaje,folio,reemplazo,motivo,actor,documento,pdf,solicitud,version)
           values(${viaje},${actual.folio},${folio},${motivo},${user.id},
-          ${sql.json({ fecha:actual.fecha, kg:actual.kg, datos_salida:actual.datos_salida })},${actual.pdf},${sql.json(nota)})`;
-        await sql`update campo.remisiones_entrega set folio=${folio},fecha=${nota.fecha},datos_salida=${sql.json(salida)},pdf=${pdf}
+          ${sql.json({ fecha:actual.fecha, kg:actual.kg, datos_salida:actual.datos_salida })},${actual.pdf},${sql.json(nota)},${actual.version})`;
+        await sql`update campo.remisiones_entrega set version=version+1,folio=${folio},fecha=${nota.fecha},datos_salida=${sql.json(salida)},pdf=${pdf}
           where viaje=${viaje}`;
       } else {
         await sql`insert into campo.remisiones_entrega(viaje,negocio,folio,fecha,kg,datos_salida,pdf)
           values(${viaje},${negocio},${folio},${nota.fecha},${carga.kg},${sql.json(salida)},${pdf})`;
+        await sql`insert into campo.tickets_remision_entrega(viaje,ticket,principal)
+          select ${viaje},id,id=${principal!.id} from campo.compras
+          where viaje=${viaje} and id=any(${comprobantes.map(ticket=>ticket.id)}::uuid[])`;
       }
       await sql`delete from campo.borradores_remision where viaje=${viaje}`;
       await audit(sql, negocio, user.id, accion === 'reemplazar' ? 'reemplazarRemision' : 'emitirRemisionFiscal',
@@ -1356,7 +1366,8 @@ class CampoController {
       const { role } = await access(sql, negocio, user.id, true);
       await this.verifyTrip(sql, negocio, viaje, user.id, role);
       const [documento] = await sql`select pdf from campo.remisiones_entrega where viaje=${viaje} and folio=${folio}
-        union all select pdf from campo.remisiones_entrega_historial where viaje=${viaje} and folio=${folio}`;
+        union all select pdf from campo.remisiones_entrega_historial where viaje=${viaje}
+          and (id::text=${folio} or (version is null and folio=${folio}))`;
       if (!documento?.pdf) throw new NotFoundException('PDF de la remisión no disponible.');
       return documento.pdf as Buffer;
     });

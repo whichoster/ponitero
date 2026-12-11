@@ -32,7 +32,7 @@ type Expediente = {
   abonos?: Fila[];
   recepcion?: Fila;
   entrega?: { folio: string; kg: string; fecha: string; datos_salida?: {
-    tarifa: string; importe: string; cliente: string; producto: string; variedades: { variedad: string; kg: string }[];
+    tarifa: string; importe: string; cliente: string; producto: string; variedades: { variedad: string; kg: string }[]; comprobantes?: {id:string;folio:string;variedad:string;kg:string}[];
   } | null };
   ticketFabrica?: Fila;
 };
@@ -589,10 +589,12 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
           {!datos.compras.length && <p>Sin tickets activos.</p>}
           <TablaRegistros nombre="Inventario de compras" compacta columnas={['Folio de compra',
             {titulo:'Productor',detalle:true},{titulo:'Finca',detalle:true},{titulo:'Variedad',detalle:true},
-            {titulo:'Kilos',numero:true},'Estado',{titulo:'Gastos aprobados',numero:true,detalle:true}]}
+            {titulo:'Kilos',numero:true},'Estado',{titulo:'Gastos aprobados',numero:true,detalle:true},
+              ...(administra ? [{titulo:'Costo por ticket',numero:true,detalle:true}] : [])]}
             filas={datos.compras.map(ticket=>({id:ticket.id!,celdas:[ticket.folio,ticket.productor,ticket.finca,ticket.variedad,
               ticket.kg,ticket.peso_confirmado_en ? 'Peso confirmado' : 'Peso pendiente',
-              ticket.gastos_aprobados == null ? null : pesos.format(Number(ticket.gastos_aprobados))],
+              ticket.gastos_aprobados == null ? null : pesos.format(Number(ticket.gastos_aprobados)),
+              ...(administra ? [ticket.costo_ticket == null ? 'Precio de compra pendiente' : pesos.format(Number(ticket.costo_ticket))] : [])],
               etiqueta:`Gastos de ${ticket.folio}`,
               contenido:<InventarioGastos nombre={`Gastos de ${ticket.folio}`} ticket={ticket}
                 gastos={(datos.gastos ?? []).filter(gasto=>gasto.ticket===ticket.id)} />}))}
@@ -612,7 +614,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
         {administra && resumen.acuerdos && <>
           <dl className="indicadores">
             {([
-              ['Costo operativo', resumen.costo],
+              [datos.compras.some(ticket=>ticket.tarifa == null) || resumen.flete_chofer == null ? 'Costo operativo conocido' : 'Costo operativo', resumen.costo],
               ['Resultado de producto', resumen.resultado_producto],
               ['Resultado con flete', resumen.resultado_total],
             ] as const).map(([etiqueta, valor]) => <div key={etiqueta}>
@@ -623,6 +625,8 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
             {Number(resumen.merma_kg) < 0 && ' Revisa el peso recibido.'}
             {resumen.kg_correo == null && ' Falta el correo de recepción.'}
             {resumen.kg_correo != null && Number(resumen.kg_ticket) !== Number(resumen.kg_correo) && ' El peso del correo difiere del ticket.'}</p>}
+          {datos.compras.some(ticket=>ticket.tarifa == null) && <p>Hay tickets con precio de compra pendiente.</p>}
+          {resumen.flete_chofer == null && <p>Falta confirmar el peso de planta para calcular el flete.</p>}
           <p>Margen de producto {resumen.margen_producto ?? '—'} % · Margen con flete {resumen.margen_total ?? '—'} %</p>
         </>}
       </section>
@@ -661,15 +665,14 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
               onClick={() => abrirCapturaTicket(null)}>Mostrar todas las fincas</button></p>}
             {aperturaViaje?.compraSugerida && <p>Precio sugerido de compra {pesos.format(Number(aperturaViaje.compraSugerida))}/t</p>}
           </Formulario>}
-          {administra && !!datos.remisiones?.length && <RemisionesCompra ruta={facturacion.compras} token={facturacion.token}
-            grupos={datos.remisiones.map(grupo => ({ productor:grupo.productor }))}
-            tickets={datos.compras.map(ticket => ({ id:ticket.id,productor:ticket.productor,kg:ticket.kg,
+          {administra && !!(datos.remisiones?.length || datos.compras.length) && <RemisionesCompra ruta={facturacion.compras} token={facturacion.token}
+            tickets={datos.compras.map(ticket => ({ id:ticket.id,folio:ticket.folio,productor:ticket.productor,kg:ticket.kg,
               peso_confirmado_en:ticket.peso_confirmado_en,tarifa:ticket.tarifa }))}
             soloLectura={reasignado} permitePago={!reasignado || resumen.revision_cancelacion==='resuelta'} />}
           {datos.remisiones?.map(remision => {
             const tickets = datos.compras.filter(ticket => ticket.productor === remision.productor);
             return <details key={remision.productor}>
-              <summary>Folio de remisión de compra {remision.folio} · {remision.productor}</summary>
+              <summary>Tickets de {remision.productor}</summary>
               <p>Total {remision.kg} kg · {Number(remision.precios_pendientes) > 0
                 ? 'Precio de compra pendiente' : pesos.format(Number(remision.importe))} · Reserva pactada {pesos.format(Number(remision.reserva))}</p>
               <p>Reserva sugerida {pesos.format(Number(remision.reserva_sugerida))}</p>
@@ -823,6 +826,17 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
           {salida && datos.entrega && resumen.kg_ticket != null &&
             <p>Diferencia entre salida y planta {Number(resumen.diferencia_salida_kg).toLocaleString('es-MX')} kg</p>}
 
+          <TablaRegistros nombre="Costo y saldos del viaje" compacta columnas={['Concepto',{titulo:'Importe (MXN)',numero:true}]}
+            filas={[
+              ['Compra con precio aprobado',resumen.costo_compra],
+              ['Gastos operativos aprobados',resumen.gastos_aprobados],
+              ['Flete total del chofer',resumen.flete_chofer],
+              [datos.compras.some(ticket=>ticket.tarifa == null) || resumen.flete_chofer == null ? 'Costo operativo conocido' : 'Costo operativo',resumen.costo],
+              ['Saldo documentado de productores',resumen.saldo_productor_documentado],
+              ['Saldo del chofer',resumen.saldo_chofer],
+              ['Saldo documentado por cobrar de producto',resumen.saldo_producto],
+              ['Saldo documentado por cobrar de flete',resumen.saldo_flete],
+            ].map(([concepto,valor])=>({id:concepto!,celdas:[concepto,valor == null ? 'Pendiente' : pesos.format(Number(valor))]}))} />
           {datos.entrega && <details>
             <summary>{salida ? 'Remisión estimada' : 'Remisión histórica'} · {datos.entrega.folio}</summary>
             <p>{datos.entrega.fecha} · {datos.entrega.kg} kg {salida ? 'estimados de salida' : 'registrados'}</p>
@@ -831,6 +845,9 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
               <TablaRegistros nombre="Carga de la remisión" compacta columnas={['Variedad',{ titulo:'Peso (kg)',numero:true }]}
                 filas={salida.variedades.map(item=>({ id:item.variedad,celdas:[item.variedad,item.kg] }))}
                 total={['Total',datos.entrega.kg]} />
+              {!!salida.comprobantes?.length && <TablaRegistros nombre="Tickets de origen de la remisión" compacta
+                columnas={['Folio de compra','Variedad',{titulo:'Peso (kg)',numero:true}]}
+                filas={salida.comprobantes.map(ticket=>({id:ticket.id,celdas:[ticket.folio,ticket.variedad,ticket.kg]}))} />}
               <p>Importe estimado {pesos.format(Number(salida.importe))}</p>
             </>}
           </details>}
@@ -853,7 +870,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
           {(datos.entrega || ticketPlanta) && <Formulario key={ticketPlanta ? 'corregir-ticket' : 'registrar-ticket'}
             titulo={ticketPlanta ? 'Corregir ticket de fábrica' : 'Registrar ticket de fábrica'}
             accion="ticketFabrica" enviar={enviar} valoresIniciales={ticketPlanta} campos={[fecha,
-              ['folio','Folio del ticket'], ...(salida ? [['bruto','Peso bruto (kg)','decimal'], ['tara','Tara (kg)','decimal'],
+              ['folio','Folio impreso del ticket del cliente'], ...(salida ? [['bruto','Peso bruto (kg)','decimal'], ['tara','Tara (kg)','decimal'],
                 ['descuentos','Descuentos (kg)','opcional']] as Campo[] : []),
               ['kg','Peso neto (kg)','decimal'], ...(ticketPlanta ? [motivo] : [])]} />}
           {ticketPlanta && !ticketPlanta.confirmado_en && <button type="button" onClick={() => void enviar({

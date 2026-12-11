@@ -20,10 +20,10 @@ const camposNota = [
   ['origen','Finca de origen'], ['brix','Grados Brix'], ['tarifa','Precio estimado por tonelada (MXN)'],
 ] as const;
 type Nota = Record<typeof camposNota[number][0] | 'anotaciones' | 'emisorId' | 'clienteId', string> &
-  { emisor: Fiscal; cliente: Fiscal };
+  { emisor: Fiscal; cliente: Fiscal; ticketPrincipal?:string };
 type Documento = { folio: string; tiene_pdf: boolean };
-type Estado = { borrador: Nota | null; emitida: (Documento & { fiscal: Nota | null; facturada: boolean }) | null;
-  cargas: { variedad: string; kg: string }[] };
+type Estado = { borrador: Nota | null; emitida: (Documento & { version:number; fiscal: Nota | null; facturada: boolean }) | null;
+  cargas: { variedad: string; kg: string }[]; tickets:{id:string;folio:string;kg:string;variedad:string}[] };
 const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const fiscalVacio = { alias:'', razon:'', rfc:'', domicilio:'', ciudad:'', estado:'', cp:'' };
 const mensajeDe = (error: unknown) => error instanceof Error ? error.message : 'No se pudo completar la operación.';
@@ -150,7 +150,7 @@ export function PrepararRemision({ ruta, catalogo, token, cliente:clienteViaje, 
       const fiscal = (ficha: Fiscal) => ({ ...ficha, alias:ficha.alias || ficha.razon });
       const resultado = await solicitar<Blob | { folio?: string }>(ruta,token,{
         accion, nota:{ ...nota, emisor:fiscal(nota.emisor), cliente:fiscal(nota.cliente), clienteId:nota.clienteId || undefined },
-        ...(modificando && { folioAnterior:estado?.emitida?.folio, motivo:motivo.trim() || undefined }),
+        ...(modificando && { folioAnterior:estado?.emitida?.folio, versionAnterior:estado?.emitida?.version, motivo:motivo.trim() || undefined }),
       });
       if (resultado instanceof Blob) setPdf(URL.createObjectURL(resultado));
       else {
@@ -181,6 +181,12 @@ export function PrepararRemision({ ruta, catalogo, token, cliente:clienteViaje, 
       const boton = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
       void guardar(boton?.value || 'vistaPrevia');
     }}>
+      {!modificando && <label>Folio de compra principal<select value={nota.ticketPrincipal ?? ''}
+        onChange={event=>setNota({...nota,ticketPrincipal:event.target.value || undefined})}>
+        <option value="">Selecciona un ticket de la carga</option>
+        {estado?.tickets.map(ticket=><option key={ticket.id} value={ticket.id}>{ticket.folio} · {ticket.variedad} · {ticket.kg} kg</option>)}
+      </select></label>}
+
       <label>Entidad emisora<select value={nota.emisorId} required onChange={event => {
         const ficha = fichas.find(f => f.id === event.target.value);
         setNota({ ...nota, emisorId:ficha?.id ?? '', emisor:ficha?.datos ?? fiscalVacio,

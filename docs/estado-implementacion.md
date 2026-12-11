@@ -12,9 +12,9 @@ El estado corresponde al código local al 7 de diciembre de 2026. La revisión c
 - Asignación de vehículo por administración o por un encargado del viaje. Las placas identifican al vehículo y se pueden reutilizar cuando termina el viaje anterior. El panel tiene **Solicitar viaje** en el encabezado y flechas de regreso.
 - **Planear la compra** compara ofertas de uno o varios productores por utilidad y margen después de la reserva del 1.25%. Precarga la carga y la merma sugerida para mayo o diciembre, incorpora el costo y peso de los tickets guardados y conserva versiones al guardar. La primera estimación sigue siendo la base de la reserva sugerida por productor.
 - **Modificar estimación** precarga la última versión y conserva las anteriores. El expediente reúne las capturas del viaje y aplica los permisos de consulta por rol.
-- Tickets de finca, remisiones agrupadas por productor, remisión de entrega y cotejo del ticket de fábrica con el correo de recepción.
-- **Comprar a productores** agrupa los tickets por productor y muestra el folio base y los kilos comprados y pendientes. Las remisiones de compra usan el consecutivo `C-n` por negocio con un sufijo fijo por productor. Administración puede corregir el ticket de un viaje abierto con motivo e historial. Los gastos vinculados a un peso corregido quedan señalados para revisión. En las altas, seleccionar una finca vinculada a un productor activo del negocio. El productor se muestra para consulta y los tickets históricos conservan sus datos.
-- Administración puede emitir la remisión estimada antes del pesaje en planta con los pesos de origen confirmados, incluso si hay precios de compra pendientes. El expediente muestra su folio `F-n`, variedades, kilos e importe estimado. Conserva las remisiones anteriores como históricas. Para las remisiones estimadas, la captura de báscula valida bruto, tara y descuentos, requiere confirmar el neto y usa ese peso y el precio definitivo para calcular el importe de venta.
+- Tickets de origen de finca, productor o báscula, remisiones agrupadas por productor, remisión de entrega y cotejo del ticket de fábrica con el correo de recepción.
+- **Comprar a productores** agrupa los tickets por productor y muestra el Folio de compra y los kilos comprados y pendientes. El folio de la remisión de compra usa el consecutivo del viaje y el sufijo del productor, por ejemplo `C-08-1`. Administración puede corregir el ticket de un viaje abierto con motivo e historial. Los gastos vinculados a un peso corregido quedan señalados para revisión. En las altas, seleccionar una finca vinculada a un productor activo del negocio. El productor se muestra para consulta y los tickets históricos conservan sus datos.
+- Administración puede emitir la remisión estimada antes del pesaje en planta con los pesos de origen confirmados, incluso si hay precios de compra pendientes. El expediente muestra el folio `C-` principal de la carga, los tickets incluidos, las variedades, los kilos y el importe estimado. El comprobante de planta se guarda con `F-`. Conserva las remisiones anteriores como históricas. Para las remisiones estimadas, la captura de báscula valida bruto, tara y descuentos, requiere confirmar el neto y usa ese peso y el precio definitivo para calcular el importe de venta.
 - Captura y aprobación de gastos, abonos al chofer, cierre operativo y cálculo de costo, merma y rentabilidad.
 - **Gastos y chofer → Capturar gasto** concentra los gastos generales y los vinculados a un **Folio de compra**. El formulario muestra los kilos, precarga las tarifas sugeridas de Corte y Estiba y permite agregar conceptos por unidad. **Canastos** precarga la cantidad del vehículo cuando existe. La API calcula los importes y registra toda la captura en una transacción. La tabla muestra la asociación de cada gasto.
 
@@ -26,7 +26,7 @@ El estado corresponde al código local al 7 de diciembre de 2026. La revisión c
 
 - Desde **Viajes**, los roles administrativos pueden abrir **Comprar a productores**. La lista abre el selector y el expediente abre directamente las Compras de su viaje. En **Capturar gastos**, puede consultar el gasto original y aprobarlo o devolverlo con motivo si sigue pendiente.
 
-- **Empleados** incluye solicitudes de cuenta por negocio, aprobación con correo confirmado, rechazo con motivo, alta de Estibador, edición de permisos operativos y transferencia de titularidad por el superadministrador. **Agregar ticket de productor o de báscula** abre el formulario de Compras desde la barra del viaje para quienes tienen permiso.
+- **Empleados** incluye solicitudes de cuenta por negocio, aprobación con correo confirmado, rechazo con motivo, alta de Estibador, edición de permisos operativos y transferencia de titularidad por el superadministrador. **Agregar ticket de productor o de báscula** se abre desde Compras para quienes tienen permiso.
 
 ## Verificación
 
@@ -80,7 +80,7 @@ Se aplicó la migración en Supabase local. Con cuentas de demostración se veri
 
 La captura rápida de tickets recupera en el mismo navegador el borrador de la cuenta, el negocio y el viaje. Si hay un único productor y finca en el expediente, se proponen esos datos. La variedad puede recuperarse del ticket, del borrador o del contexto del viaje. Los kilos previstos siguen como referencia. Los campos de fecha de los formularios usan el calendario de Ciudad de México cuando falta una fecha guardada.
 
-Al guardar una compra nueva se crea una copia del reporte y un aviso en Inicio para cada Encargado y Estibador asignado. Se aplicó la migración en Supabase local. Con cuentas de demostración se verificaron ambos roles, un total de $210.00 de canastos aprobados con la escalera pendiente, dos solicitudes de guardado simultáneas y la denegación desde otro negocio.
+La implementación inicial creó una copia del reporte y un aviso en Inicio para cada Encargado y Estibador asignado. La consulta vigente del aviso se describe en **Folio de origen y avisos de Corte y Canastos**. Se aplicó la migración en Supabase local. Con cuentas de demostración se verificaron ambos roles, un total de $210.00 de canastos aprobados con la escalera pendiente, dos solicitudes de guardado simultáneas y la denegación desde otro negocio.
 
 
 ### Remisiones de compra, revisión por lote y ajustes de factura
@@ -151,7 +151,22 @@ Con una cuenta de Dueño se verificó en navegador el inventario de un viaje con
 
 **Viajes → Historial de viajes** concentra los expedientes cancelados. Los enlaces operativos directos autorizados abren el histórico y la cancelación retira el viaje de las listas, selectores y reportes operativos. **Cobranza** identifica los viajes cancelados y enlaza a su histórico. En Supabase local se verificó que el viaje salga del reporte, que el saldo permanezca en Cobranza y que los movimientos se suspendan hasta resolver la revisión. La compilación pasó con Node.js 22.
 
+## Pendientes funcionales
+
+- **Pesaje de origen.** El alta de compra guarda los kilos netos del comprobante. La captura de bruto, tara y descuentos está disponible en el ticket de planta. Queda pendiente agregar esos campos y el cálculo del neto al ticket de origen.
+- **Estimación por ticket.** La captura puede mostrar el precio sugerido del viaje. Queda pendiente mostrar y guardar el importe estimado por ticket en Compras y Resumen según el rol. La estimación propuesta usa kilos netos ÷ 1,000 × precio sugerido y se distingue del importe aprobado y del saldo de la remisión.
+- **Borradores de gastos al cierre.** El cierre comprueba la recepción y los gastos enviados. Queda pendiente permitir a Administración o al Dueño descartar borradores con motivo y registrar el descarte en el historial.
+- **Cobranza.** Los ajustes de factura, aplicaciones y devoluciones están disponibles. Queda pendiente la reversión o anulación general de movimientos.
+
+### Remisiones y costos vinculados al ticket
+
+Las compras nuevas se documentan y se pagan por ticket. La remisión estimada usa el folio `C-` del ticket principal y conserva el detalle de la carga. El folio de planta se guarda con `F-`. Los documentos históricos conservan sus folios y sus saldos. **Resumen** muestra el costo por ticket y **Entrega y cierre** reúne el costo operativo y los saldos documentados.
+
+Se aplicó la migración local. Con una transacción revertida se verificaron dos remisiones del mismo productor, un pago de $20,000 que deja $30,000 en un ticket y $54,000 en el otro, el reemplazo con saldo conservado, el costo por ticket, ambos comprobantes en la carga y el folio de planta `F-28983`.
+
 ## Pendientes de validación en navegador
+
+- Emitir y reemplazar la remisión estimada con folio principal, consultar su PDF y probar el acceso desde otro negocio.
 
 - Recorrer la cancelación directa y por aprobación, comprobar el acceso por enlace al historial y verificar el aislamiento entre negocios con cuentas de demostración.
 

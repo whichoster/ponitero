@@ -7,14 +7,14 @@ import { solicitar } from './facturacion';
 import { fechaLocal } from './fecha-local';
 
 type Pago = { id:string; fecha:string; importe:string; referencia:string; comprobante?:string; folio:string };
-type Documento = { id:string; productor:string; folio:string; fecha:string; version:number; motivo?:string; total:string;
+type Documento = { id:string; ticket:string | null; productor:string; folio:string; fecha:string; version:number; motivo?:string; total:string;
   vigente:boolean; pagado:string; por_pagar:string; por_recuperar:string; pagos:Pago[];
   datos:{ tickets:{ id:string; kg:string; importe:string; folio:string; finca:string; variedad:string }[] } };
 const pesos = new Intl.NumberFormat('es-MX',{ style:'currency',currency:'MXN' });
 
-export function RemisionesCompra({ ruta,token,grupos,tickets,soloLectura,permitePago }: {
-  ruta:string; token:string; grupos:{ productor:string | null }[];
-  tickets:{ id:string | null; productor:string | null; kg:string | null; peso_confirmado_en?:string | null; tarifa?:string | null }[];
+export function RemisionesCompra({ ruta,token,tickets,soloLectura,permitePago }: {
+  ruta:string; token:string;
+  tickets:{ id:string | null; folio:string|null; productor:string | null; kg:string | null; peso_confirmado_en?:string | null; tarifa?:string | null }[];
   soloLectura:boolean; permitePago:boolean;
 }) {
   const [documentos,setDocumentos] = useState<Documento[]>();
@@ -58,15 +58,23 @@ export function RemisionesCompra({ ruta,token,grupos,tickets,soloLectura,permite
   return <section>
     <h5>Remisiones de compra y pagos</h5>
     {mensaje && <p role="status">{mensaje}</p>}
-    {documentos && grupos.map(({ productor }) => {
-      const delProductor = documentos.filter(doc => doc.productor === productor);
-      const vigente = delProductor.find(doc => doc.vigente);
-      const compras = tickets.filter(ticket => ticket.productor === productor);
+    {documentos && [
+      ...documentos.filter(doc=>!doc.ticket && doc.vigente).map(doc=>({
+        clave:doc.id, productor:doc.productor, ticket:null, folio:doc.folio,
+        compras:tickets.filter(ticket=>doc.datos.tickets.some(item=>item.id===ticket.id)),
+      })),
+      ...tickets.filter(ticket=>ticket.id && ticket.productor && !documentos.some(doc=>!doc.ticket && doc.vigente &&
+        doc.datos.tickets.some(item=>item.id===ticket.id))).map(ticket=>({
+          clave:ticket.id, productor:ticket.productor, ticket:ticket.id, folio:ticket.folio, compras:[ticket],
+        })),
+    ].map(({clave,productor,ticket,folio,compras}) => {
+      const delProductor = documentos.filter(doc=>doc.productor===productor && doc.ticket===ticket);
+      const vigente = delProductor.find(doc=>doc.vigente);
       const completa = compras.length > 0 && compras.every(ticket => ticket.peso_confirmado_en && ticket.tarifa != null);
       const kilosDistintos = vigente && (vigente.datos.tickets.length !== compras.length ||
         vigente.datos.tickets.some(emitido => !compras.some(compra => compra.id === emitido.id && Number(compra.kg) === Number(emitido.kg))));
-      return <details key={productor}>
-        <summary>{productor}{vigente ? ' · '+vigente.folio : ' · Pendiente de emisión'}</summary>
+      return <details key={clave}>
+        <summary>{productor} · {vigente?.folio ?? folio}{!ticket ? ' · Agrupada histórica' : !vigente ? ' · Pendiente de emisión' : ''}</summary>
         {kilosDistintos && <p>Los kilos de compra cambiaron desde la emisión.</p>}
         {!completa && !soloLectura && <p>Confirma los kilos y aprueba el precio de todos los tickets.</p>}
         {vigente && <>
@@ -88,15 +96,15 @@ export function RemisionesCompra({ ruta,token,grupos,tickets,soloLectura,permite
         </>}
         {!soloLectura && completa && <details><summary>{vigente ? 'Reemplazar remisión' : 'Emitir remisión de compra'}</summary>
           <form className="captura" onSubmit={event => void guardar(event,vigente
-            ? { accion:'reemplazar',productor,anterior:vigente.id } : { accion:'emitir',productor })}>
+            ? { accion:'reemplazar',productor,anterior:vigente.id } : { accion:'emitir',productor,ticket })}>
             <label>Fecha<input name="fecha" type="date" defaultValue={fechaLocal()} required /></label>
             {vigente && <label>Motivo<input name="motivo" maxLength={300} required /></label>}
             <button disabled={ocupado}>{vigente ? 'Confirmar reemplazo' : 'Emitir remisión'}</button>
           </form>
         </details>}
-        <TablaRegistros nombre="Versiones de la remisión" compacta columnas={['Folio','Estado',{ titulo:'Motivo',detalle:true },
+        <TablaRegistros nombre="Versiones de la remisión" compacta columnas={['Folio','Versión','Estado',{ titulo:'Motivo',detalle:true },
           { titulo:'Total',numero:true }]}
-          filas={delProductor.map(doc=>({ id:doc.id,celdas:[doc.folio,doc.vigente ? 'Vigente' : 'Reemplazada',doc.motivo,pesos.format(Number(doc.total))],
+          filas={delProductor.map(doc=>({ id:doc.id,celdas:[doc.folio,doc.version,doc.vigente ? 'Vigente' : 'Reemplazada',doc.motivo,pesos.format(Number(doc.total))],
             acciones:<button type="button" className="secondary" onClick={()=>void descargar(doc)}>Descargar PDF</button> }))} />
       </details>;
     })}

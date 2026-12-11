@@ -143,6 +143,7 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
     )
     select *, (select e.kg-kg_ticket from campo.remisiones_entrega e where e.viaje=${viaje}
       and e.datos_salida is not null) diferencia_salida_planta,
+      (select sum(por_pagar) from campo.saldos_productor where viaje=${viaje}) saldo_productor_documentado,
       (select saldo from campo.saldos_linea_cobro where viaje=${viaje} and concepto='producto') saldo_producto,
       (select saldo from campo.saldos_linea_cobro where viaje=${viaje} and concepto='flete') saldo_flete,
       (select d.adelanto_agrupado from campo.saldos_linea_cobro l
@@ -174,7 +175,8 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
       round(tope-reserva,2) tope_conservador, round((tope-reserva)*1000/kg,2) tope_por_tonelada
     from topes order by id`;
   const compras = await sql`
-    select c.*,coalesce(g.aprobados,0)::text gastos_aprobados
+    select c.*,coalesce(g.aprobados,0)::text gastos_aprobados,
+      (c.importe+coalesce(g.aprobados,0))::text costo_ticket
     from campo.compras c
     left join (
       select ticket,sum(importe) aprobados from campo.gastos
@@ -523,8 +525,10 @@ export async function registrarOperacion(
         const [valido] = await sql`select ${datos.bruto}::numeric-${datos.tara}::numeric-${datos.descuentos ?? '0'}::numeric=${datos.kg}::numeric coincide`;
         if (!valido.coincide) throw new BadRequestException('El neto debe coincidir con bruto menos tara y descuentos.');
       }
+      const numeroFolio = datos.folio.replace(/^(?:f-)+/i, '').trim();
+      if (!numeroFolio) throw new BadRequestException('Captura el folio impreso del ticket del cliente.');
       const [nuevo] = await sql`insert into campo.tickets_fabrica(viaje,folio,fecha,kg,bruto,tara,descuentos,confirmado_en)
-        values(${viaje},${datos.folio},${datos.fecha},${datos.kg},${datos.bruto ?? null},${datos.tara ?? null},
+        values(${viaje},${'F-' + numeroFolio},${datos.fecha},${datos.kg},${datos.bruto ?? null},${datos.tara ?? null},
           ${datos.descuentos ?? null},case when ${Boolean(entrega?.datos_salida)} then null else now() end)
         on conflict(viaje) do update set folio=excluded.folio,fecha=excluded.fecha,kg=excluded.kg,
           bruto=excluded.bruto,tara=excluded.tara,descuentos=excluded.descuentos,

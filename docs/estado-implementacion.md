@@ -153,8 +153,6 @@ Con una cuenta de Dueño se verificó en navegador el inventario de un viaje con
 
 ## Pendientes funcionales
 
-- **Pesaje de origen.** El alta de compra guarda los kilos netos del comprobante. La captura de bruto, tara y descuentos está disponible en el ticket de planta. Queda pendiente agregar esos campos y el cálculo del neto al ticket de origen.
-- **Estimación por ticket.** La captura puede mostrar el precio sugerido del viaje. Queda pendiente mostrar y guardar el importe estimado por ticket en Compras y Resumen según el rol. La estimación propuesta usa kilos netos ÷ 1,000 × precio sugerido y se distingue del importe aprobado y del saldo de la remisión.
 - **Borradores de gastos al cierre.** El cierre comprueba la recepción y los gastos enviados. Queda pendiente permitir a Administración o al Dueño descartar borradores con motivo y registrar el descarte en el historial.
 - **Cobranza.** Los ajustes de factura, aplicaciones y devoluciones están disponibles. Queda pendiente la reversión o anulación general de movimientos.
 
@@ -197,5 +195,11 @@ La API rechazó la autoaprobación porque había otra persona autorizada. El Enc
 ### Historial de un folio reutilizado
 
 En localhost se canceló el ticket `C-3912614` de 8,000 kg en un viaje sintético y se reutilizó el folio para un ticket de 9,000 kg en otro viaje del mismo negocio. El historial del viaje original mostró **Cancelado** con la fecha de cancelación. El historial del segundo mostró **Activo**. Cada historial mostró solo su propio ticket. Se ajustó la interfaz para que **Historial de tickets** también se abra en viajes que solo tienen tickets activos.
+
+### Pesaje de origen y estimación por ticket
+
+Se aplicó la migración en Supabase local. Con un Encargado asignado, el navegador calculó 10,000 kg netos a partir de 15,250 kg brutos, 5,000 kg de tara y 250 kg de descuentos. La API rechazó 9,999 kg como neto impreso y permitió guardar 10,000 kg. El folio `C-5912611` mostró $45,000.00 de estimación en Compras y Resumen con una tarifa sugerida de $4,500.00 por tonelada. Tras aprobar $5,000.00 por tonelada, el importe de compra fue $50,000.00 y la estimación siguió en $45,000.00.
+
+Por API se verificó que una corrección a 9,800 kg recalcula la estimación a $44,100.00 con el precio sugerido guardado y el importe aprobado a $49,000.00. Un ticket anterior siguió disponible con su peso neto y sin estimación guardada. La cuenta de otro negocio recibió 404. La compilación pasó con Node.js 22.
 
 Consulta las reglas y los criterios de aceptación en el [análisis funcional](analisis-funcional.md).

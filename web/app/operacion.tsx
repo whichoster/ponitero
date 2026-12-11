@@ -36,7 +36,7 @@ type Expediente = {
   } | null };
   ticketFabrica?: Fila;
 };
-type Campo = [nombre: string, etiqueta: string, tipo?: 'fecha' | 'decimal' | 'opcional' | string[]];
+type Campo = [nombre: string, etiqueta: string, tipo?: 'fecha' | 'decimal' | 'decimal opcional' | 'opcional' | string[]];
 const fecha: Campo = ['fecha', 'Fecha', 'fecha'];
 const motivo: Campo = ['motivo', 'Motivo'];
 const conceptosTicket = ['corte','estiba','flete local','vaciado','pasaje'];
@@ -62,7 +62,9 @@ function subtotalAdicional({ cantidad, tarifaUnitaria }: GastoAdicional) {
 const variedades = ['Cayena', 'MD2', 'Champaca', 'Otra'];
 const camposTicket: Campo[] = [
   ['folio','Folio de compra'], ['finca','Finca'], ['variedad','Variedad',variedades],
-  ['descripcion','Descripción de otra variedad','opcional'], ['kg','Peso en kg','decimal'],
+  ['descripcion','Descripción de otra variedad','opcional'],
+  ['bruto','Peso bruto de origen (kg)','decimal opcional'], ['tara','Tara de origen (kg)','decimal opcional'],
+  ['descuentos','Descuentos de origen (kg)','decimal opcional'], ['kg','Peso neto impreso (kg)','decimal'],
 ];
 const camposCompraNueva: Campo[] = [
   ...camposTicket.filter(([nombre]) => nombre !== 'finca'), ['tarifa','Precio de compra por tonelada (si ya se aprobó)','opcional'], ['reserva','Reserva pactada (MXN)','opcional'],
@@ -76,6 +78,22 @@ function detalleGastoUnitario(gasto: Fila) {
 function valoresTicket(ticket: Fila) {
   const variedad = ticket.variedad ?? '';
   return variedades.includes(variedad) ? ticket : { ...ticket, variedad: 'Otra', descripcion: variedad };
+}
+
+function netoOrigen(bruto?: string | null, tara?: string | null, descuentos?: string | null) {
+  const formato = /^\d{1,9}(\.\d{1,3})?$/;
+  if (!bruto || !tara || ![bruto,tara,descuentos || '0'].every(peso=>formato.test(peso))) return null;
+  const gramos = (peso: string) => Math.round(Number(peso)*1000);
+  return (gramos(bruto)-gramos(tara)-gramos(descuentos || '0'))/1000;
+}
+
+function DetallePesajeCompra({ ticket, muestraEstimacion }: { ticket: Fila; muestraEstimacion: boolean }) {
+  return <>
+    {ticket.bruto != null && <p>Pesaje de origen · Bruto {ticket.bruto} kg · Tara {ticket.tara} kg
+      {' · '}Descuentos {ticket.descuentos} kg · Neto {ticket.kg} kg</p>}
+    {muestraEstimacion && <p>{ticket.importe_estimado == null ? 'Sin estimación guardada' :
+      `Compra estimada ${pesos.format(Number(ticket.importe_estimado))} · ${pesos.format(Number(ticket.precio_sugerido))}/t sugeridos`}</p>}
+  </>;
 }
 
 function Formulario({ titulo, accion, campos, enviar, inicial, tickets, beneficiario, valoresIniciales, children, canastosViaje, panelRef, claveBorrador, fincas, sugerencias, integrado = false, volverIntegrado, etiquetaGuardar = 'Guardar' }: {
@@ -92,6 +110,8 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
   });
   const claveCaptura = useRef(borrador.clave);
   const precarga = { ...valoresIniciales, ...borrador.campos };
+  const esPesaje = accion==='compra' || accion==='corregirCompra';
+  const [netoCalculado,setNetoCalculado] = useState(()=>netoOrigen(precarga.bruto,precarga.tara,precarga.descuentos));
 
   const [fincaId, setFincaId] = useState<string | undefined>();
   const fincaElegida = fincas?.find(ficha => ficha.id === (fincaId ?? precarga.fincaId ??
@@ -151,6 +171,7 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
           }
         }
         limpiarGastos();
+        if (esPesaje) setNetoCalculado(netoOrigen(valoresIniciales?.bruto,valoresIniciales?.tara,valoresIniciales?.descuentos));
         delete form.dataset.dirty;
       }
     } finally {
@@ -158,7 +179,13 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
     }
   }
 
-  const contenido = <form className="captura" onSubmit={guardar} onChange={event => guardarBorrador(event.currentTarget)}>
+  const contenido = <form className="captura" onSubmit={guardar} onChange={event => {
+      guardarBorrador(event.currentTarget);
+      if (esPesaje) {
+        const valores = new FormData(event.currentTarget);
+        setNetoCalculado(netoOrigen(String(valores.get('bruto') ?? ''),String(valores.get('tara') ?? ''),String(valores.get('descuentos') ?? '')));
+      }
+    }}>
       {children}
       {fincas && <>
         <label>Finca<select name="fincaId" required value={fincaElegida?.id ?? ''}
@@ -174,10 +201,11 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
         {Array.isArray(tipo) ? <select name={nombre} defaultValue={precarga[nombre] ?? undefined} required>
           {nombre === 'variedad' && <option value="">Selecciona una variedad</option>}
           {tipo.map(opcion => <option key={opcion}>{opcion}</option>)}
-        </select> : <input name={nombre} placeholder={nombre === 'folio' && (accion === 'compra' || accion === 'corregirCompra') ? 'Ej. 324356' : undefined} defaultValue={nombre === 'beneficiario' ? beneficiario : (precarga[nombre] || (tipo === 'fecha' ? fechaLocal() : undefined))} required={tipo !== 'opcional'}
+        </select> : <input name={nombre} placeholder={nombre === 'folio' && (accion === 'compra' || accion === 'corregirCompra') ? 'Ej. 324356' : undefined} defaultValue={nombre === 'beneficiario' ? beneficiario : (precarga[nombre] || (tipo === 'fecha' ? fechaLocal() : undefined))} required={tipo !== 'opcional' && tipo !== 'decimal opcional'}
           type={tipo === 'fecha' ? 'date' : 'text'}
-          inputMode={tipo === 'decimal' ? 'decimal' : undefined} maxLength={nombre === 'beneficiario' ? 254 : 200} />}
+          inputMode={tipo === 'decimal' || tipo === 'decimal opcional' ? 'decimal' : undefined} maxLength={nombre === 'beneficiario' ? 254 : 200} />}
       </label>)}
+      {esPesaje && netoCalculado != null && <p>Neto calculado <output>{netoCalculado.toLocaleString('es-MX',{maximumFractionDigits:3})} kg</output></p>}
       {accion === 'gastos' && <fieldset>
         <legend>Conceptos e importes</legend>
         <div className="captura">
@@ -248,6 +276,7 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
           if (!form || (form.dataset.dirty === 'true' && !confirmarSalida())) return;
           form.reset();
           limpiarGastos();
+          if (esPesaje) setNetoCalculado(netoOrigen(precarga.bruto,precarga.tara,precarga.descuentos));
           delete form.dataset.dirty;
           if (integrado) volverIntegrado?.();
           else form.closest('details')?.removeAttribute('open');
@@ -590,14 +619,17 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
           <TablaRegistros nombre="Inventario de compras" compacta columnas={['Folio de compra',
             {titulo:'Productor',detalle:true},{titulo:'Finca',detalle:true},{titulo:'Variedad',detalle:true},
             {titulo:'Kilos',numero:true},'Estado',{titulo:'Gastos aprobados',numero:true,detalle:true},
+              ...(puedeRevisar ? [{titulo:'Compra estimada',numero:true,detalle:true}] : []),
               ...(administra ? [{titulo:'Costo por ticket',numero:true,detalle:true}] : [])]}
             filas={datos.compras.map(ticket=>({id:ticket.id!,celdas:[ticket.folio,ticket.productor,ticket.finca,ticket.variedad,
               ticket.kg,ticket.peso_confirmado_en ? 'Peso confirmado' : 'Peso pendiente',
               ticket.gastos_aprobados == null ? null : pesos.format(Number(ticket.gastos_aprobados)),
+              ...(puedeRevisar ? [ticket.importe_estimado == null ? null : pesos.format(Number(ticket.importe_estimado))] : []),
               ...(administra ? [ticket.costo_ticket == null ? 'Precio de compra pendiente' : pesos.format(Number(ticket.costo_ticket))] : [])],
               etiqueta:`Gastos de ${ticket.folio}`,
-              contenido:<InventarioGastos nombre={`Gastos de ${ticket.folio}`} ticket={ticket}
-                gastos={(datos.gastos ?? []).filter(gasto=>gasto.ticket===ticket.id)} />}))}
+              contenido:<><DetallePesajeCompra ticket={ticket} muestraEstimacion={puedeRevisar} />
+                <InventarioGastos nombre={`Gastos de ${ticket.folio}`} ticket={ticket}
+                  gastos={(datos.gastos ?? []).filter(gasto=>gasto.ticket===ticket.id)} /></>}))}
             total={['Total activo',null,null,null,resumen.kg_comprados]} />
           {!!(datos.compras.length || datos.comprasCanceladas?.length) && <button type="button" className="secondary" onClick={()=>{
             setSeccion('compras');
@@ -686,6 +718,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
                   ticket.tarifa == null ? 'Pendiente de aprobación' : pesos.format(Number(ticket.tarifa)),
                   ticket.importe == null ? null : pesos.format(Number(ticket.importe)),pesos.format(Number(ticket.reserva))],
                   etiqueta:'Acciones del ticket',contenido:<>
+                <DetallePesajeCompra ticket={ticket} muestraEstimacion />
                 {!cerrado && !reasignado && !ticket.peso_confirmado_en && <button type="button"
                   onClick={() => void enviar({ accion: 'confirmarCompra', ticket: ticket.id, version: ticket.version })}>Confirmar peso de origen</button>}
                 {!cerrado && !reasignado && ticket.tarifa == null && <Formulario titulo="Aprobar precio de compra"
@@ -711,6 +744,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
                 filas={datos.compras.filter(ticket=>ticket.productor===productor).map(ticket=>({
                   id:ticket.id!,celdas:[ticket.folio,ticket.finca,ticket.variedad,ticket.kg,ticket.peso_confirmado_en ? 'Confirmado' : 'Pendiente'],
                   etiqueta:'Ver gastos y acciones',contenido:<>
+                <DetallePesajeCompra ticket={ticket} muestraEstimacion={puedeRevisar} />
                 <InventarioGastos nombre={`Gastos de ${ticket.folio}`} ticket={ticket}
                   gastos={(datos.gastos ?? []).filter(gasto=>gasto.ticket===ticket.id)} />
                 {puedeRevisar && !cerrado && !reasignado && !ticket.peso_confirmado_en && <button type="button"

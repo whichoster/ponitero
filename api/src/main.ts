@@ -933,8 +933,9 @@ class CampoController {
         resumen: { folio_compra: result.resumen.folio_compra, kg_pendientes: result.resumen.kg_pendientes,
           kg_comprados: result.resumen.kg_comprados, acuerdos: Boolean(result.resumen.acuerdos), cerrado_en: result.resumen.cerrado_en, reasignado_en: result.resumen.reasignado_en, cancelado_en: result.resumen.cancelado_en },
         comprasCanceladas: result.comprasCanceladas,
-        compras: result.compras.map(({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, tarifa, gastos_aprobados }) =>
-          ({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, gastos_aprobados,
+        compras: result.compras.map(({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, tarifa, gastos_aprobados, bruto, tara, descuentos, precio_sugerido, importe_estimado }) =>
+          ({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, gastos_aprobados, bruto, tara, descuentos,
+            ...(permisos.revisarOperaciones && { precio_sugerido, importe_estimado }),
             precio_pendiente: tarifa == null })),
       } : { ...result, beneficiario, borradoresGasto, correccionesGasto, resumenGastos: result.resumen.resumen_gastos };
     });
@@ -1401,11 +1402,15 @@ class CampoController {
       }
       if (!actual.acuerdos && datos.accion !== 'cancelarViaje') throw new ConflictException('Completa los datos de apertura del viaje.');
       const cambios = await registrarOperacion(sql, viaje, negocio, datos, role, user.id);
-      if (cambios && 'existente' in cambios) return { ok: true, ...cambios };
+      const respuesta = cambios && 'nuevo' in cambios && typeof cambios.nuevo === 'object' &&
+        esOperativo(role) && !permisos.revisarOperaciones && datos.accion==='compra'
+        ? { nuevo: { id: cambios.nuevo.id, folio: cambios.nuevo.folio } }
+        : cambios;
+      if (cambios && 'existente' in cambios) return { ok: true, ...respuesta, existente:true };
       await audit(sql, negocio, user.id, datos.accion, {
         tripId: viaje, reason: ('motivo' in datos ? datos.motivo : undefined) ?? '', cambios,
       });
-      return { ok: true, ...cambios };
+      return { ok: true, ...respuesta };
     }).catch(conflict);
   }
 

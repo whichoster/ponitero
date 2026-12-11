@@ -24,6 +24,7 @@ const gasto = z.object({
 const datosTicket = z.object({
   folio: z.string().trim().max(202).refine(value => value.replace(/^(?:c-)+/i, '').trim().length > 0, 'Captura el Folio de compra.'), finca: texto, variedad: z.enum(['Cayena','MD2','Champaca','Otra']),
   descripcion: texto.optional(), kg: peso,
+  bruto: peso.optional(), tara: decimal(3).optional(), descuentos: decimal(3).optional(),
 });
 
 const escenarioCompra = z.object({
@@ -317,6 +318,22 @@ export async function registrarOperacion(
     case 'corregirCompra': {
       if (datos.variedad === 'Otra' && !datos.descripcion) throw new BadRequestException('Describe la variedad.');
       const variedad = datos.variedad === 'Otra' ? datos.descripcion! : datos.variedad;
+      const [previo] = datos.accion === 'corregirCompra'
+        ? await sql`select * from campo.compras where cancelada_en is null and viaje=${viaje} and id=${datos.ticket}`
+        : [];
+      if (datos.accion === 'corregirCompra') {
+        if (!previo) throw new NotFoundException('Ticket de origen no encontrado.');
+        if (previo.version !== datos.version) throw new ConflictException('El ticket cambió. Recarga el expediente antes de corregirlo.');
+      }
+      const traePesaje = datos.bruto != null || datos.tara != null || datos.descuentos != null;
+      const bruto = traePesaje ? datos.bruto ?? null : previo?.bruto ?? null;
+      const tara = traePesaje ? datos.tara ?? null : previo?.tara ?? null;
+      const descuentos = traePesaje ? datos.descuentos ?? '0' : previo?.descuentos ?? null;
+      if (traePesaje || bruto != null) {
+        if (bruto == null || tara == null) throw new BadRequestException('Captura el peso bruto y la tara para cotejar el neto.');
+        const [pesaje] = await sql`select ${bruto}::numeric-${tara}::numeric-${descuentos}::numeric=${datos.kg}::numeric coincide`;
+        if (!pesaje.coincide) throw new BadRequestException('El peso neto impreso debe coincidir con bruto menos tara y descuentos.');
+      }
       if (datos.accion === 'compra') {
         const [ficha] = await sql`select f.nombre finca,p.nombre productor from campo.catalogo_operativo f
           join campo.catalogo_operativo p on p.id::text=f.datos->>'productor' and p.negocio=f.negocio
@@ -334,18 +351,18 @@ export async function registrarOperacion(
           select ${viaje},${productor},coalesce(max(sufijo),0)+1
           from campo.remisiones_compra where viaje=${viaje}
           on conflict (viaje,productor) do nothing`;
-        const [nuevo] = await sql`insert into campo.compras(viaje,folio,finca,productor,variedad,kg,tarifa,reserva,clave_captura)
+        const sugerido = tarifa.safeParse(actual.apertura?.compraSugerida);
+        const precioSugerido = sugerido.success && Number(sugerido.data)>0 ? sugerido.data : null;
+        const [nuevo] = await sql`insert into campo.compras(viaje,folio,finca,productor,variedad,kg,tarifa,reserva,clave_captura,
+          bruto,tara,descuentos,precio_sugerido)
           values(${viaje},${datos.folio},${finca},${productor},${variedad},
-          ${datos.kg},${datos.tarifa ?? null},${datos.reserva},${datos.claveCaptura ?? null}) returning *`;
+          ${datos.kg},${datos.tarifa ?? null},${datos.reserva},${datos.claveCaptura ?? null},${bruto},${tara},${descuentos},${precioSugerido}) returning *`;
         await generarReporteCompra(sql, viaje, negocio, nuevo.id);
         return { nuevo };
       }
-      const [previo] = await sql`select * from campo.compras where cancelada_en is null and viaje=${viaje} and id=${datos.ticket}`;
-      if (!previo) throw new NotFoundException('Ticket de finca no encontrado.');
-      if (previo.version !== datos.version) throw new ConflictException('El ticket cambió. Recarga el expediente antes de corregirlo.');
       const [nuevo] = await sql`update campo.compras set folio=${datos.folio},finca=${datos.finca},
         variedad=${variedad},peso_confirmado_en=case when kg=${datos.kg}::numeric then peso_confirmado_en end,
-        kg=${datos.kg},version=version+1 where id=${datos.ticket} returning *`;
+        kg=${datos.kg},bruto=${bruto},tara=${tara},descuentos=${descuentos},version=version+1 where id=${datos.ticket} returning *`;
       if (previo.kg !== nuevo.kg) {
         await sql`update campo.gastos set requiere_revision_ticket=true where viaje=${viaje} and ticket=${datos.ticket}`;
       }

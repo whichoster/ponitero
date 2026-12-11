@@ -164,15 +164,16 @@ Las compras nuevas se documentan y se pagan por ticket. La remisión estimada us
 
 Se aplicó la migración local. Con una transacción revertida se verificaron dos remisiones del mismo productor, un pago de $20,000 que deja $30,000 en un ticket y $54,000 en el otro, el reemplazo con saldo conservado, el costo por ticket, ambos comprobantes en la carga y el folio de planta `F-28983`.
 
-## Pendientes de validación en navegador
+### Validación de la remisión estimada en localhost
 
-- Emitir y reemplazar la remisión estimada con folio principal, consultar su PDF y probar el acceso desde otro negocio.
+El 11 de diciembre de 2026 se probó con un viaje sintético de Piñas del Sur. Desde el navegador se seleccionó el segundo ticket como folio principal, se emitió la remisión por 22,000 kg, se descargó el original y se reemplazó con motivo. La vista conservó el mismo folio y distinguió la versión vigente de la reemplazada. Una cuenta de Fruta de la Costa que abrió el enlace directo en navegador solo vio su propio negocio. Por API se verificó que ambos PDF fueran distintos, que el histórico coincidiera con el original descargado y que otro negocio recibiera 404 en el expediente, las notas, la remisión y ambos PDF.
+
+## Pendientes de validación en navegador
 
 - Recorrer la cancelación directa y por aprobación, comprobar el acceso por enlace al historial y verificar el aislamiento entre negocios con cuentas de demostración.
 
 - Verificar la presentación de los importes por viaje con una sesión de Estibador asignado.
 
-- Recorrer de principio a fin la preparación, emisión y descarga del PDF de la remisión estimada a la empresa. La emisión, el reemplazo y la descarga ya se probaron por API.
 - Confirmar el diseño a 390 px, repetir las capturas con Estibador y probar el acceso directo al expediente con una cuenta de otro negocio.
 - Validar en navegador el borrador de Corte o Estiba, la propuesta y resolución de correcciones, y el detalle del cotejo de peso fiscal.
 - Recorrer la selección de finca y la captura de gastos generales y por folio en el navegador. Capturar y resolver un lote de gastos como Encargado asignado. La resolución, el rechazo atómico de un lote desactualizado y el resultado del motivo común ya se probaron por API.

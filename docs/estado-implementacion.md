@@ -182,9 +182,14 @@ El 11 de diciembre de 2026 se verificó en localhost, con una cuenta de demostra
 
 En localhost, con un ancho real de 390 px y una cuenta de Estibador asignado con permisos de captura, se guardó el ticket sintético `C-3912611` de 10,000 kg. En **Gastos y chofer** se guardaron $100.00 de Estiba como gasto general y $4,500.00 de Corte por folio a $450.00 por tonelada. La vista y la API confirmaron ambos registros pendientes de revisión, por $4,600.00. Con una cuenta de otro negocio, el enlace directo quedó sin expediente visible y la API devolvió 404.
 
+### Validación de borradores, correcciones y cotejo fiscal en localhost
+
+- **Borradores de gastos.** Como Estibador de un viaje de QA se guardaron y reanudaron los borradores de Corte y Estiba. Se comprobó que el total pendiente se mantuvo en $4,600.00 mientras eran borradores. Se vincularon a `C-3912612` de 10,000 kg y quedaron pendientes de revisión por $3,500.00 y $1,000.00, respectivamente.
+- **Corrección de gastos.** Una cuenta de Superadministrador propuso ajustar un gasto de Agua de $100.00 a $125.00. El importe vigente permaneció en $100.00 hasta que la cuenta de Dueño aprobó la corrección. La tabla mostró $125.00 y el detalle conservó el motivo.
+- **Cotejo fiscal.** El detalle del CFDI de prueba mostró 7,505 kg facturados, 7,500 kg confirmados en planta y 5 kg de diferencia. El estado se mostró como **Diferencia pendiente de conciliación**.
+
 ## Pendientes de validación en navegador
 
-- Validar en navegador el borrador de Corte o Estiba, la propuesta y resolución de correcciones, y el detalle del cotejo de peso fiscal.
 - Recorrer la selección de finca y la captura de gastos generales y por folio en el navegador. Capturar y resolver un lote de gastos como Encargado asignado. La resolución, el rechazo atómico de un lote desactualizado y el resultado del motivo común ya se probaron por API.
 - Confirmar la visualización de un ticket cancelado y otro activo con el mismo folio en el historial de sus respectivos viajes. La reutilización y el historial ya se verificaron por API.
 

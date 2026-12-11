@@ -174,9 +174,11 @@ El 11 de diciembre de 2026 se probaron dos viajes sintéticos en el navegador co
 
 Ambos viajes aparecieron en **Viajes → Historial de viajes**. El enlace operativo anterior abrió el histórico para la cuenta autorizada. Con una cuenta de otro negocio, el mismo enlace quedó sin expediente visible. La API devolvió 404 para el expediente operativo y el detalle de cancelación de ambos viajes.
 
-## Pendientes de validación en navegador
+### Validación de gastos con Estibador asignado
 
-- Verificar la presentación de los importes por viaje con una sesión de Estibador asignado.
+El 11 de diciembre de 2026 se verificó en localhost, con una cuenta de demostración y un viaje de QA ya asignado, que **Resumen** y **Gastos y chofer** mostraron $310.00 aprobados para pago ($100.00 generales y $210.00 por folio) y $140.00 pendientes de revisión. En **Resumen** y **Compras**, el folio `C-QA-MOVIL-001` mostró $210.00 de Canastos aprobados y $50.00 de Escalera pendientes. El folio `C-QA-ORIGEN` mostró $90.00 de Canastos pendientes y $0.00 aprobados. En **Gastos registrados** también se comprobó la asociación de los gastos generales y por folio.
+
+## Pendientes de validación en navegador
 
 - Confirmar el diseño a 390 px, repetir las capturas con Estibador y probar el acceso directo al expediente con una cuenta de otro negocio.
 - Validar en navegador el borrador de Corte o Estiba, la propuesta y resolución de correcciones, y el detalle del cotejo de peso fiscal.

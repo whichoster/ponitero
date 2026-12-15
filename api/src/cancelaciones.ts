@@ -19,7 +19,7 @@ export async function antecedentesCancelacion(sql: Sql, viaje: string) {
       exists(select 1 from campo.documentos_compra where viaje=${viaje}) remision,
     exists(select 1 from campo.gastos where viaje=${viaje} and estado<>'pendiente') revision,
     exists(select 1 from campo.abonos_chofer where viaje=${viaje}) abono,
-    exists(select 1 from campo.lineas_cobro where viaje=${viaje}) cobro`;
+    exists(select 1 from campo.lineas_cobro where viaje=${viaje} and not anulada) cobro`;
   return Boolean(estado.remision || estado.revision || estado.abono || estado.cobro);
 }
 
@@ -36,7 +36,7 @@ export async function cancelarViaje(sql: Sql, viaje: string, rol: string, actor:
 export async function respaldosRevision(sql:Sql,viaje:string) {
   return sql`select a.id,'Ajuste de factura · '||coalesce(a.referencia,a.motivo) etiqueta
     from campo.ajustes_cobranza a join campo.lineas_cobro l on l.documento=a.documento
-    where l.viaje=${viaje} and a.tipo<>'aclaracion'
+    where l.viaje=${viaje} and a.tipo<>'aclaracion' and a.reverso is null
     union all select e.id,'Evidencia · '||e.nombre from campo.evidencias_operativas e where e.viaje=${viaje}
     union all select t.id,'Traslado · '||t.referencia from campo.traslados_viaje t where t.origen=${viaje}
     union all select d.id,'Remisión · '||d.folio from campo.documentos_compra d where d.viaje=${viaje} and d.version>1`;

@@ -16,13 +16,16 @@ type Fondo = { id: string; tipo: 'deposito' | 'adelanto'; cliente: string; refer
   saldo: string; importe: string; temporada: string | null };
 type Movimiento = { id: string; fondo: string; documento: string | null; viaje: string | null;
   referencia: string; fecha: string; importe: string };
-export type EstadoCobranza = { viajes: Viaje[]; documentos: Documento[]; fondos: Fondo[]; movimientos: Movimiento[] };
+type RegistroReversible = { id:string;tipo:string;concepto:string;referencia:string;fecha:string;importe:string|null;
+  origen:string;destino:string|null;responsable?:string;reverso:{fecha:string;motivo:string;referencia:string|null;responsable?:string}|null };
+export type EstadoCobranza = { viajes: Viaje[]; documentos: Documento[]; fondos: Fondo[]; movimientos: Movimiento[]; historial?:RegistroReversible[] };
 
 const secciones = [
   { id: 'saldos', etiqueta: 'Saldos por viaje' },
   { id: 'documentos', etiqueta: 'Facturas y fletes' },
   { id: 'ingresos', etiqueta: 'Depósitos y adelantos' },
   { id: 'aplicaciones', etiqueta: 'Aplicaciones y devoluciones' },
+  { id: 'reversiones', etiqueta: 'Reversiones y anulaciones' },
 ] as const;
 
 const moneda = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -86,6 +89,8 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
   const [concepto, setConcepto] = useState<'producto' | 'flete'>('producto');
   const [clienteViajes, setClienteViajes] = useState('');
   const [tipo, setTipo] = useState<'deposito' | 'adelanto'>('deposito');
+  const [prevision,setPrevision] = useState<{id:string;saldos:{clave:string;concepto:string;antes:string;despues:string|null}[]}>();
+  const [corregirFondo,setCorregirFondo] = useState('');
   const [fondoId, setFondoId] = useState('');
   const [documentoId, setDocumentoId] = useState('');
 
@@ -106,6 +111,8 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
       delete form.dataset.dirty;
       form.reset();
       setEstado(await cargar());
+      setPrevision(undefined);
+      setCorregirFondo('');
       setMensaje('Movimiento guardado.');
     } catch (error) {
       setMensaje(error instanceof Error ? error.message : 'No se pudo guardar el movimiento.');
@@ -207,10 +214,15 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
         <details>
           <summary>Registrar depósito o adelanto</summary>
           <form className="captura" onSubmit={event => void guardar(event, datos => ({
-            accion: 'fondo', tipo, cliente: datos.get('cliente'), referencia: datos.get('referencia'),
+            accion: 'fondo', corrige:corregirFondo || undefined, tipo, cliente: datos.get('cliente'), referencia: datos.get('referencia'),
             fecha: datos.get('fecha'), importe: datos.get('importe'),
             ...(tipo === 'adelanto' && { temporada: datos.get('temporada') }),
           }))}>
+            <label>Ingreso anulado que se corrige<select value={corregirFondo} onChange={e=>setCorregirFondo(e.target.value)}>
+              <option value="">Ninguno</option>
+              {estado.historial?.filter(r=>r.tipo==='fondo' && r.reverso && r.concepto===(tipo==='deposito' ? 'Depósito' : 'Adelanto'))
+                .map(r=><option key={r.id} value={r.id}>{r.origen} · {r.referencia}</option>)}
+            </select></label>
             <label>Tipo<select value={tipo} onChange={event => setTipo(event.target.value as typeof tipo)}>
               <option value="deposito">Depósito</option><option value="adelanto">Adelanto de cliente</option>
             </select></label>
@@ -294,6 +306,56 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
             <button disabled={ocupado}>Registrar devolución</button>
           </form>
         </details>
+      </section>
+      <section id="cobranza-reversiones" hidden={seccion !== 'reversiones'}>
+        <h4>Reversiones y anulaciones</h4>
+        <TablaRegistros nombre="Historial de cobranza" compacta columnas={['Movimiento','Referencia',
+          {titulo:'Origen',detalle:true},{titulo:'Destino',detalle:true},{titulo:'Importe',numero:true},'Estado']}
+          filas={(estado.historial ?? []).map(r=>{
+            const anula=r.tipo==='fondo'||r.tipo==='documento'||r.tipo==='ajuste'&&r.concepto==='aclaracion';
+            const requiereRespaldo=r.tipo==='documento'||r.concepto.startsWith('Devolución')||r.tipo==='ajuste'&&!anula;
+            const efecto = r.tipo==='fondo' ? 'El disponible del ingreso se retira.'
+              : r.tipo==='documento' ? 'Se retira el saldo vigente y se liberan los viajes para el documento correcto.'
+              : r.tipo==='ajuste' ? 'Se restablecen los importes anteriores si la corrección cambió el saldo.'
+              : r.concepto.startsWith('Devolución') ? 'El importe vuelve al disponible de origen.'
+              : 'El importe vuelve al disponible de origen y se restablece el saldo del destino.';
+            return {id:r.tipo+r.id,celdas:[r.concepto,r.referencia,r.origen,r.destino,
+              r.importe==null ? null : pesos(r.importe),r.reverso ? anula ? 'Anulado' : 'Revertido' : 'Vigente'],
+              etiqueta:r.reverso ? 'Ver resolución' : anula ? 'Anular' : 'Revertir',
+              contenido:r.reverso ? <p>{r.reverso.fecha} · {r.responsable} · {r.reverso.motivo}
+                {r.reverso.referencia && <> · {r.reverso.referencia}</>}</p> :
+                <form className="captura" onChange={()=>setPrevision(undefined)} onSubmit={async e=>{
+                  const preparar = (f:FormData)=>({accion:'revertir',tipo:r.tipo,id:r.id,
+                    fecha:f.get('fecha'),motivo:f.get('motivo'),referencia:f.get('referencia') || undefined});
+                  if ((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')!=='simular') {
+                    await guardar(e,preparar);
+                    return;
+                  }
+                  e.preventDefault();
+                  setOcupado(true);
+                  setMensaje('');
+                  setPrevision(undefined);
+                  try {
+                    const resultado = await registrar({...preparar(new FormData(e.currentTarget)),simular:true}) as Pick<NonNullable<typeof prevision>,'saldos'>;
+                    setPrevision({id:r.id,saldos:resultado.saldos});
+                  } catch (error) {
+                    setMensaje(error instanceof Error ? error.message : 'No se pudo consultar el efecto de la operación.');
+                  } finally { setOcupado(false); }
+                }}>
+                  <p>{efecto}</p>
+                  <label>Fecha<input name="fecha" type="date" defaultValue={fechaLocal()} required /></label>
+                  <label>Motivo<input name="motivo" maxLength={200} required /></label>
+                  <label>Referencia del respaldo<input name="referencia" required={requiereRespaldo} maxLength={200} /></label>
+                  {prevision?.id===r.id && (prevision.saldos.length
+                    ? <TablaRegistros nombre="Saldos previstos" compacta columnas={['Saldo','Actual','Después']}
+                      filas={prevision.saldos.map(f=>({id:f.clave,celdas:[f.concepto,pesos(f.antes),f.despues==null ? 'Retirado' : pesos(f.despues)]}))} />
+                    : <p>Los saldos se conservan.</p>)}
+                  <div className="acciones">
+                    <button value="simular" disabled={ocupado}>Ver efecto en saldos</button>
+                    <button disabled={ocupado || prevision?.id!==r.id}>{anula ? 'Confirmar anulación' : 'Confirmar reversión'}</button>
+                  </div>
+                </form>};
+          })} />
       </section>
     </>}
   </section>;

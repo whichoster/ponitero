@@ -19,7 +19,7 @@
 | Compras y remisiones | Folio de origen único entre tickets activos del negocio, confirmación de peso, aprobación de precio, emisión y reemplazo de remisiones, pagos al productor, saldos por recuperar, pesaje de origen y estimación por ticket. | |
 | Gastos, cierre y cancelación | Gastos generales y por folio, borradores de Corte y Estiba, descarte al cierre con motivo e historial, revisión por lote, correcciones en dos pasos e historial de viajes cancelados. | |
 | Recepción y facturación | Confirmación de peso y precio, tabla de cinco pesos, facturas agrupadas y cotejo de kilos del CFDI. | |
-| Cobranza y expediente fiscal | Depósitos, adelantos, aplicaciones, devoluciones, ajustes de factura, saldos a favor y custodia de XML. | Reversión y anulación general de movimientos. El tratamiento fiscal del flete por cobrar requiere revisión con el contador. |
+| Cobranza y expediente fiscal | Depósitos, adelantos, aplicaciones, devoluciones, ajustes de factura, saldos a favor, custodia de XML y reversión o anulación de movimientos. | El tratamiento fiscal del flete por cobrar requiere revisión con el contador. |
 
 Las pruebas pendientes de los flujos disponibles se registran en el estado de implementación.
 
@@ -336,6 +336,23 @@ Si el depósito se registró con datos incorrectos, Administración o el Dueño 
 
 
 Si una factura agrupa dos viajes por $60,000 y $40,000 y llega el pago completo conciliado, se aplica $60,000 al primero y $40,000 al segundo. Si el depósito es de $70,000 y el cliente no identifica qué viajes pagó, se registra el depósito y se deja pendiente de asignar hasta contar con su desglose o una regla de reparto aprobada. Si confirma que pagó el primer viaje completo y $10,000 del segundo, este último queda con $30,000 pendientes. Las retenciones respaldadas en el CFDI se concilian aparte para que su importe no aparezca como atraso del cliente. Producto y flete conservan saldos independientes. Sabormex normalmente paga contra factura entregada. El adelanto excepcional en efectivo se administra como un crédito separado.
+
+### Reversión y anulación en Cobranza
+
+Administración y el Dueño actúan en su negocio. Superadministración puede actuar en soporte con su historial de acceso exclusivo. Cobranza muestra el movimiento original y su estado, y permite consultar el efecto en saldos antes de confirmar. Cada reversión requiere motivo y fecha igual o posterior a la original. Las devoluciones en efectivo, la anulación de documentos y la reversión de ajustes de importe requieren una referencia de respaldo.
+
+| Movimiento | Efecto al revertir o anular |
+| --- | --- |
+| Aplicación de depósito o adelanto | Regresa el importe al fondo y restablece el cobro del viaje o de la remisión agrupada de flete. |
+| Devolución de adelanto | Restablece el disponible del adelanto con respaldo de la corrección. |
+| Depósito o adelanto | Retira el fondo del disponible después de revertir sus aplicaciones y devoluciones vigentes. La captura corregida se puede vincular al fondo anulado. |
+| Aplicación o devolución de saldo a favor del cliente | Restablece el saldo a favor de origen. Si hubo aplicación, restablece también el saldo por cobrar de destino. |
+| Aplicación o devolución de excedente del productor | Restablece el importe por recuperar. Si hubo aplicación, restablece también el saldo por pagar de destino. |
+| Nota de crédito o sustitución | Revierte primero el ajuste de importes vigente más reciente y restaura los importes y retenciones anteriores. |
+| Aclaración | Cambia su estado en el historial sin afectar saldos. |
+| Factura de piña o remisión de flete | Anula el registro interno después de resolver pagos, créditos y ajustes activos. Conserva el historial y libera los viajes para un nuevo documento del mismo concepto. |
+
+La confirmación vuelve a verificar los permisos y dependencias, aplica el cambio una sola vez y recalcula todos los saldos en una transacción. Si hay créditos sin respaldo o un viaje tiene pagos suspendidos por revisión de cancelación, el sistema bloquea la operación. El historial conserva el movimiento original, la fecha, el responsable, el motivo y la referencia de respaldo cuando corresponde. La anulación de una factura se registra en ponitero. La cancelación fiscal externa se lleva por el proceso correspondiente.
 
 ### Adelanto excepcional de Sabormex
 

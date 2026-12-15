@@ -19,10 +19,10 @@ export async function saldosOperativos(sql:Sql,negocio:string) {
     from campo.saldos_documento_cobro d where d.negocio=${negocio} order by d.referencia`;
   const movimientos=await sql`select e.id,'productor' tipo,o.folio origen,d.folio destino,e.fecha::text,e.importe,e.referencia
     from campo.excedentes_productor e join campo.documentos_compra o on o.id=e.origen
-    left join campo.documentos_compra d on d.id=e.destino where o.negocio=${negocio}
+    left join campo.documentos_compra d on d.id=e.destino where o.negocio=${negocio} and e.reverso is null
     union all select c.id,'cliente',o.referencia,d.referencia,c.fecha::text,c.importe,c.referencia
     from campo.creditos_cliente c join campo.documentos_cobro o on o.id=c.origen
-    left join campo.documentos_cobro d on d.id=c.destino where o.negocio=${negocio} order by fecha desc`;
+    left join campo.documentos_cobro d on d.id=c.destino where o.negocio=${negocio} and c.reverso is null order by fecha desc`;
   return { compras,cobros,movimientos };
 }
 

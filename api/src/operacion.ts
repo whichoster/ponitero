@@ -258,7 +258,7 @@ export async function registrarOperacion(
           or exists(select 1 from campo.documentos_compra where viaje=${viaje})) remision,
         exists(select 1 from campo.gastos where viaje=${viaje} and estado<>'pendiente') revision,
         exists(select 1 from campo.abonos_chofer where viaje=${viaje}) abono,
-        exists(select 1 from campo.lineas_cobro where viaje=${viaje}) cobro`;
+        exists(select 1 from campo.lineas_cobro where viaje=${viaje} and not anulada) cobro`;
       if (bloqueo.remision || bloqueo.revision || bloqueo.abono || bloqueo.cobro) {
         throw new ConflictException('El viaje tiene documentos, gastos revisados o movimientos de pago. Requiere una corrección administrativa.');
       }
@@ -539,7 +539,7 @@ export async function registrarOperacion(
     case 'ticketFabrica': {
       const [previo] = await sql`select viaje,folio,fecha::text,kg,confirmado_en,bruto,tara,descuentos from campo.tickets_fabrica where viaje=${viaje}`;
       if (previo && !datos.motivo) throw new BadRequestException('Indica el motivo de la corrección.');
-      const [facturado] = await sql`select 1 from campo.lineas_cobro where viaje=${viaje} and concepto='producto'`;
+      const [facturado] = await sql`select 1 from campo.lineas_cobro where viaje=${viaje} and concepto='producto' and not anulada`;
       if (facturado) throw new ConflictException('El viaje ya tiene factura. Registra la corrección en Cobranza.');
       const [entrega] = await sql`select datos_salida from campo.remisiones_entrega where viaje=${viaje}`;
       if (entrega?.datos_salida && (!datos.bruto || !datos.tara)) {
@@ -572,7 +572,7 @@ export async function registrarOperacion(
       if (!entrega || entrega.folio !== datos.folio) {
         throw new BadRequestException('El folio debe coincidir con la remisión de entrega del viaje.');
       }
-      const [facturado] = await sql`select 1 from campo.lineas_cobro where viaje=${viaje} and concepto='producto'`;
+      const [facturado] = await sql`select 1 from campo.lineas_cobro where viaje=${viaje} and concepto='producto' and not anulada`;
       if (facturado) throw new ConflictException('El viaje ya tiene factura. Registra la corrección en Cobranza.');
       let venta = datos.venta;
       if (entrega.datos_salida) {

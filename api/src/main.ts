@@ -18,6 +18,7 @@ import { guardarSaldo, guardarTraslado, moverSaldo, opcionesTraslado, saldosOper
 import { cargarXml, evidencia, expedienteFiscal, guardarEvidencia, guardarXml, relacionarXml, vincularXml } from './expediente-archivos';
 import { periodoReporte, reporteNegocio } from './reportes-negocio';
 import { avisosGastosVigentes } from './reportes-compra';
+import { previsualizarReversion } from './reversiones-cobranza';
 import { cobro, estadoCobranza, registrarCobro } from './cobranza';
 
 function env(name: string) {
@@ -295,6 +296,7 @@ class CampoController {
     const datos = parse(cobro, body);
     return db.begin(async sql => {
       await access(sql, negocio, user.id, true, true);
+      if (datos.accion==='revertir' && datos.simular) return previsualizarReversion(sql,negocio,user.id,datos);
       const resultado = await registrarCobro(sql, negocio, datos, user.id);
       await audit(sql, negocio, user.id, 'cobranza_' + datos.accion, { datos, resultado });
       return resultado;
@@ -804,7 +806,7 @@ class CampoController {
       const [bloqueos] = await sql`select
         (exists(select 1 from campo.remisiones_entrega where viaje=${viaje})
           or exists(select 1 from campo.documentos_compra where viaje=${viaje})) remision,
-        exists(select 1 from campo.lineas_cobro where viaje=${viaje}) cobro,
+        exists(select 1 from campo.lineas_cobro where viaje=${viaje} and not anulada) cobro,
         exists(select 1 from campo.abonos_chofer where viaje=${viaje}) abono`;
       if (bloqueos.remision || bloqueos.cobro || bloqueos.abono) {
         const causa = bloqueos.remision ? 'una remisión emitida' : bloqueos.cobro ? 'un documento de cobro' : 'un abono al chofer';
@@ -1180,7 +1182,7 @@ class CampoController {
         union all select 'compra',d.id::text,d.folio,d.fecha::text,
           case when exists(select 1 from campo.documentos_compra n where n.anterior=d.id)
           then 'Reemplazada' else 'Vigente' end,true,d.motivo from campo.documentos_compra d where viaje=${viaje}
-        union all select 'flete',d.id::text,d.referencia,d.fecha::text,'Vigente',true,null
+        union all select 'flete',d.id::text,d.referencia,d.fecha::text,case when d.reverso is null then 'Vigente' else 'Anulada' end,true,null
         from campo.documentos_cobro d join campo.lineas_cobro l on l.documento=d.id
         where l.viaje=${viaje} and d.concepto='flete' order by fecha desc,tipo,folio`;
     });
@@ -1191,8 +1193,11 @@ class CampoController {
     const user=await actor(header),negocio=parse(uuid,id),doc=parse(uuid,documento);
     const nota=await db.begin(async sql=>{
       await access(sql,negocio,user.id,true);
-      const [cabecera]=await sql`select referencia,cliente,fecha::text,fecha_envio::text,total,saldo,adelanto_agrupado
-        from campo.saldos_documento_cobro where negocio=${negocio} and id=${doc} and concepto='flete'`;
+      const [cabecera]=await sql`select d.referencia,d.cliente,d.fecha::text,d.fecha_envio::text,d.reverso is not null anulada,
+        coalesce(s.total,(select sum(importe) from campo.lineas_cobro where documento=d.id)) total,
+        s.saldo,s.adelanto_agrupado from campo.documentos_cobro d
+        left join campo.saldos_documento_cobro s on s.id=d.id
+        where d.negocio=${negocio} and d.id=${doc} and d.concepto='flete'`;
       if (!cabecera) throw new NotFoundException('Nota de flete no encontrada.');
       const lineas=await sql`select t.reference,l.importe from campo.lineas_cobro l join campo.trips t on t.id=l.viaje
         where l.documento=${doc} order by t.created_at,t.id`;
@@ -1202,8 +1207,10 @@ class CampoController {
         'Fecha: '+cabecera.fecha,'Fecha de solicitud: '+(cabecera.fecha_envio ?? '—'),'',
         ...lineas.map(l=>l.reference+' · '+dinero.format(Number(l.importe))),'',
         'Importe total: '+dinero.format(Number(cabecera.total)),
-        'Adelantos y créditos aplicados: '+dinero.format(Number(cabecera.adelanto_agrupado)),
-        'Saldo de la solicitud: '+dinero.format(Number(cabecera.saldo)),
+        ...(cabecera.anulada ? ['Estado: Anulada'] : [
+          'Adelantos y créditos aplicados: '+dinero.format(Number(cabecera.adelanto_agrupado)),
+          'Saldo de la solicitud: '+dinero.format(Number(cabecera.saldo)),
+        ]),
       ].join('\n');
     });
     return new StreamableFile(Buffer.from(nota),{type:'text/plain; charset=utf-8',disposition:'attachment'});
@@ -1264,7 +1271,7 @@ class CampoController {
       await this.verifyTrip(sql, negocio, viaje, user.id, role);
       const [borrador] = await sql`select datos from campo.borradores_remision where viaje=${viaje}`;
       const [emitida] = await sql`select folio,version,pdf is not null tiene_pdf,datos_salida->'fiscal' fiscal,
-          exists(select 1 from campo.lineas_cobro where viaje=${viaje} and concepto='producto') facturada
+          exists(select 1 from campo.lineas_cobro where viaje=${viaje} and concepto='producto' and not anulada) facturada
         from campo.remisiones_entrega where viaje=${viaje}`;
       const historial = await sql`select id,folio,version,reemplazo,motivo,pdf is not null tiene_pdf from campo.remisiones_entrega_historial
         where viaje=${viaje} order by fecha desc`;
@@ -1302,7 +1309,7 @@ class CampoController {
           where viaje=${viaje} and folio=${folioAnterior ?? null} and actor=${user.id}
           and version=${versionAnterior ?? 1} and motivo=${motivo ?? null} and solicitud=${sql.json(nota)}`;
         if (reintento) return { folio:reintento.reemplazo };
-        const [facturado] = await sql`select 1 from campo.lineas_cobro where viaje=${viaje} and concepto='producto'`;
+        const [facturado] = await sql`select 1 from campo.lineas_cobro where viaje=${viaje} and concepto='producto' and not anulada`;
         if (facturado) throw new ConflictException('La remisión respalda un CFDI. Registra la corrección en Cobranza.');
         if (!actual?.datos_salida?.fiscal || actual.folio !== folioAnterior || actual.version !== (versionAnterior ?? 1) || !motivo) {
           throw new ConflictException('Recarga la remisión vigente e indica el motivo del reemplazo.');

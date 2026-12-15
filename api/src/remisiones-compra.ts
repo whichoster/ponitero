@@ -86,7 +86,7 @@ export async function guardarRemisionCompra(sql: Sql, negocio: string, viaje: st
   if (vigente && (await sql`select 1 from campo.saldos_productor s where s.id=${vigente.id}
     and ${carga.total}::numeric>s.reconocido and exists(
       select 1 from campo.excedentes_productor e join campo.documentos_compra a on a.id=e.origen
-      where a.viaje=s.viaje and a.productor=s.productor and a.ticket is not distinct from s.ticket)`).length) {
+      where e.reverso is null and a.viaje=s.viaje and a.productor=s.productor and a.ticket is not distinct from s.ticket)`).length) {
     throw new ConflictException('El reemplazo dejaría sin respaldo un excedente aplicado o devuelto.');
   }
   const version = Number(vigente?.version ?? 0) + 1;

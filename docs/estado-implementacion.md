@@ -153,7 +153,7 @@ Con una cuenta de Dueño se verificó en navegador el inventario de un viaje con
 
 ## Pendientes funcionales
 
-- **Cobranza.** Los ajustes de factura, aplicaciones y devoluciones están disponibles. Queda pendiente la reversión o anulación general de movimientos.
+- **Cobranza.** Están disponibles la previsualización, reversión y anulación con historial. En Supabase local se verificaron la reversión de aplicaciones por viaje y de flete agrupado, devolución de adelanto, corrección de depósito, aplicaciones y devoluciones de créditos de cliente y excedentes de productor, restauración del ajuste, anulación y reemisión del documento, bloqueo por dependencias, doble reversión y negocio ajeno. También se comprobó que previsualizar deja los saldos guardados intactos. La API en localhost mostró el historial a Administración y rechazó la reversión desde otro negocio con HTTP 404. La compilación pasó con Node.js 22. Las pruebas de saldos revirtieron sus datos temporales.
 
 ### Remisiones y costos vinculados al ticket
 

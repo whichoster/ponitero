@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import type postgres from 'postgres';
 import { z } from 'zod';
+import { historialReversiones, reversionCobranza, revertirEnCobranza } from './reversiones-cobranza';
 import { verificarPagosSuspendidos } from './cancelaciones';
 
 type Sql = postgres.TransactionSql;
@@ -10,12 +11,13 @@ const positivo = moneda.refine(value => Number(value) > 0);
 const concepto = z.enum(['producto', 'flete']);
 
 export const cobro = z.discriminatedUnion('accion', [
+  reversionCobranza,
   z.object({ accion: z.literal('documento'), concepto, referencia: texto, fecha: z.iso.date(),
     fechaEnvio: z.iso.date(), lineas: z.array(z.object({ viaje: z.uuid(), retencion: moneda.optional() })).min(1).max(100) }),
   z.object({ accion:z.literal('ajustar'), documento:z.uuid(),
     tipo:z.enum(['aclaracion','sustitucion','nota_credito']), fecha:z.iso.date(), motivo:texto, respaldo:z.uuid().optional(),
     lineas:z.array(z.object({ viaje:z.uuid(), importe:moneda, retencion:moneda })).max(100).default([]) }),
-  z.object({ accion: z.literal('fondo'), tipo: z.enum(['deposito','adelanto']), cliente: texto,
+  z.object({ accion: z.literal('fondo'), tipo: z.enum(['deposito','adelanto']), cliente: texto, corrige:z.uuid().optional(),
     referencia: texto, fecha: z.iso.date(), temporada: texto.optional(), importe: positivo }),
   z.object({ accion: z.literal('aplicar'), fondo: z.uuid(), documento: z.uuid(),
     fecha: z.iso.date(), referencia: texto,
@@ -39,23 +41,24 @@ export async function estadoCobranza(sql: Sql, negocio: string) {
   const documentos = await sql`
     select d.*,coalesce((select jsonb_agg(jsonb_build_object('id',a.id,'tipo',a.tipo,'referencia',a.referencia,
       'fecha',a.fecha,'motivo',a.motivo,'datos',a.datos) order by a.registrado_en desc)
-      from campo.ajustes_cobranza a where a.documento=d.id),'[]') ajustes,
+      from campo.ajustes_cobranza a where a.documento=d.id and a.reverso is null),'[]') ajustes,
       coalesce((select jsonb_agg(to_jsonb(l) || jsonb_build_object(
       'importe',l.importe::text,'saldo',l.saldo::text,'retencion',l.retencion::text,'aplicado',l.aplicado::text,
       'referencia',t.reference) order by t.created_at,t.id)
       from campo.saldos_linea_cobro l join campo.trips t on t.id=l.viaje where l.documento=d.id),'[]') lineas
     from campo.saldos_documento_cobro d where d.negocio=${negocio} order by d.fecha desc,d.id`;
   const fondos = await sql`select * from campo.saldos_fondo_cliente where negocio=${negocio} order by fecha desc,id`;
-  const movimientos = await sql`select * from campo.movimientos_cobro where negocio=${negocio} order by fecha desc,id`;
-  return { viajes, documentos, fondos, movimientos };
+  const movimientos = await sql`select * from campo.movimientos_cobro where negocio=${negocio} and reverso is null order by fecha desc,id`;
+  return { viajes, documentos, fondos, movimientos, historial:await historialReversiones(sql,negocio) };
 }
 
 // El controlador bloquea el negocio durante toda la mutación para serializar
 // asignaciones, devoluciones y cambios en los viajes usados como origen.
 export async function registrarCobro(sql: Sql, negocio: string, datos: z.infer<typeof cobro>, actor: string) {
+  if (datos.accion==='revertir') return revertirEnCobranza(sql,negocio,actor,datos);
   if (datos.accion === 'ajustar') {
     const [doc] = await sql`select referencia,fecha::text from campo.documentos_cobro
-      where id=${datos.documento} and negocio=${negocio} and concepto='producto'`;
+      where id=${datos.documento} and negocio=${negocio} and concepto='producto' and reverso is null`;
     if (!doc) throw new NotFoundException('Factura no encontrada.');
     if (datos.fecha < doc.fecha) throw new BadRequestException('La fecha del ajuste es anterior a la factura.');
     const respaldo = datos.respaldo?.toLowerCase();
@@ -77,7 +80,7 @@ export async function registrarCobro(sql: Sql, negocio: string, datos: z.infer<t
       if (!actualizada) throw new BadRequestException('Verifica los importes y las retenciones de la corrección.');
     }
     const [sinRespaldo]=await sql`select 1 from campo.saldos_documento_cobro d
-      where d.id=${datos.documento} and d.saldo>0 and exists(select 1 from campo.creditos_cliente c where c.origen=d.id)`;
+      where d.id=${datos.documento} and d.saldo>0 and exists(select 1 from campo.creditos_cliente c where c.origen=d.id and c.reverso is null)`;
     if (sinRespaldo) throw new ConflictException('El ajuste dejaría sin respaldo un saldo a favor aplicado o devuelto.');
     const [ajuste] = await sql`insert into campo.ajustes_cobranza(documento,tipo,referencia,fecha,motivo,actor,datos)
       values(${datos.documento},${datos.tipo},${respaldo ?? null},${datos.fecha},${datos.motivo},${actor},
@@ -118,10 +121,14 @@ export async function registrarCobro(sql: Sql, negocio: string, datos: z.infer<t
     return { id: documento.id };
   }
   if (datos.accion === 'fondo') {
+    if (datos.corrige && !(await sql`select 1 from campo.fondos_cliente where id=${datos.corrige}
+      and negocio=${negocio} and cliente=${datos.cliente} and tipo=${datos.tipo} and reverso is not null`).length) {
+      throw new BadRequestException('Selecciona un ingreso anulado del mismo cliente y tipo.');
+    }
     if (datos.tipo === 'adelanto' && !datos.temporada) throw new BadRequestException('Indica la temporada de origen.');
-    const [fondo] = await sql`insert into campo.fondos_cliente(negocio,cliente,tipo,referencia,fecha,temporada,importe)
+    const [fondo] = await sql`insert into campo.fondos_cliente(negocio,cliente,tipo,referencia,fecha,temporada,importe,corrige)
       values (${negocio},${datos.cliente},${datos.tipo},${datos.referencia},${datos.fecha},
-        ${datos.tipo === 'adelanto' ? datos.temporada! : null},${datos.importe}) returning id`;
+        ${datos.tipo === 'adelanto' ? datos.temporada! : null},${datos.importe},${datos.corrige ?? null}) returning id`;
     return { id: fondo.id };
   }
   const [fondo] = await sql`select *, fecha::text fecha_ingreso from campo.saldos_fondo_cliente where negocio=${negocio} and id=${datos.fondo}`;

@@ -161,6 +161,8 @@ Con una cuenta de Dueño se verificó en navegador el inventario de un viaje con
 
   **Actualización inmediata del historial.** Cobranza recarga sus saldos e historial después de guardar en **Excedentes y saldos a favor**, conservando la sección activa. En el navegador local, con **Reversiones y anulaciones** abierta, una devolución de $50.00 y una aplicación de $75.00 aparecieron como **Vigente** al guardar, sin cambiar de sección ni recargar la página. Ambos movimientos se revirtieron para restaurar los saldos de prueba y quedaron en el historial. La compilación pasó con Node.js 22.
 
+  **Anulación y refacturación verificadas en navegador local.** Con la cuenta Dueño de Piñas del Sur se revirtieron cuatro aplicaciones vigentes por $83,000.00 de una factura de prueba con dos viajes. La factura recuperó un saldo de $100,000.00 y su vista previa de anulación mostró que se retiraría ese saldo y los dos saldos por viaje. Tras confirmar la anulación, el documento quedó **Anulado** en el historial y ambos viajes volvieron a estar disponibles en **Facturas y fletes**. Se registró una nueva factura local con otro UUID. Su detalle mostró $60,000.00 y $40,000.00 pendientes para los mismos viajes. Se usó una fecha posterior a las aplicaciones originales para validar las reversiones. Los movimientos y documentos de prueba quedaron en localhost.
+
 ### Remisiones y costos vinculados al ticket
 
 Las compras nuevas se documentan y se pagan por ticket. La remisión estimada usa el folio `C-` del ticket principal y conserva el detalle de la carga. El folio de planta se guarda con `F-`. Los documentos históricos conservan sus folios y sus saldos. **Resumen** muestra el costo por ticket y **Entrega y cierre** reúne el costo operativo y los saldos documentados.

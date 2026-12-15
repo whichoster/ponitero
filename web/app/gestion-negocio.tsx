@@ -65,8 +65,8 @@ export function Catalogos({ ruta,consultar }: { ruta:string;consultar:Consulta }
 type Compra={id:string;folio:string;productor:string;por_pagar:string;por_recuperar:string};
 type Factura={id:string;referencia:string;cliente:string;concepto:string;saldo:string;viajes:{viaje:string;folio:string;saldo:string}[]};
 type Saldos={compras:Compra[];cobros:Factura[];movimientos:{id:string;tipo:string;origen:string;destino?:string;importe:string;fecha:string;referencia:string}[]};
-export function Excedentes({ruta,consultar,cambio}: {ruta:string;consultar:Consulta;cambio:()=>Promise<unknown>}) {
-  const {datos,mensaje,setMensaje,recargar}=useConsulta<Saldos>(consultar,ruta);
+export function Excedentes({ruta,consultar,cambio,revision}: {ruta:string;consultar:Consulta;cambio:()=>Promise<unknown>;revision:number}) {
+  const {datos,mensaje,setMensaje,recargar}=useConsulta<Saldos>(consultar,ruta,revision);
   const {guardar,ocupado}=useGuardar(ruta,consultar,async()=>{await recargar();await cambio();},setMensaje);
   const [tipo,setTipo]=useState('productor'),[origen,setOrigen]=useState(''),[destino,setDestino]=useState('');
   const compra=datos?.compras.find(f=>f.id===origen),factura=datos?.cobros.find(f=>f.id===origen);

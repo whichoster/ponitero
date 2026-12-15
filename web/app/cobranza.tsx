@@ -94,6 +94,7 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
   const [tipo, setTipo] = useState<'deposito' | 'adelanto'>('deposito');
   const [prevision,setPrevision] = useState<{id:string;saldos:{clave:string;concepto:string;antes:string;despues:string|null}[]}>();
   const [corregirFondo,setCorregirFondo] = useState('');
+  const [revisionExcedentes, setRevisionExcedentes] = useState(0);
   const [fondoId, setFondoId] = useState('');
   const [documentoId, setDocumentoId] = useState('');
 
@@ -109,6 +110,23 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
     setPrevision(undefined);
   }
 
+  async function mostrarError(error: unknown, alternativa: string) {
+    const mensajeError = error instanceof Error ? error.message : alternativa;
+    if (error instanceof Error && 'data' in error && error.data &&
+        typeof error.data === 'object' && 'codigo' in error.data &&
+        error.data.codigo === 'movimiento_ya_revertido') {
+      setPrevision(undefined);
+      try {
+        await actualizarSaldos();
+        setRevisionExcedentes(revision => revision + 1);
+      } catch {
+        setMensaje(mensajeError + ' No se pudieron actualizar los saldos. Vuelve a abrir Cobranza.');
+        return;
+      }
+    }
+    setMensaje(mensajeError);
+  }
+
   async function guardar(event: FormEvent<HTMLFormElement>, preparar: (datos: FormData) => object) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -119,10 +137,11 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
       delete form.dataset.dirty;
       form.reset();
       await actualizarSaldos();
+      setRevisionExcedentes(revision => revision + 1);
       setCorregirFondo('');
       setMensaje('Movimiento guardado.');
     } catch (error) {
-      setMensaje(error instanceof Error ? error.message : 'No se pudo guardar el movimiento.');
+      await mostrarError(error, 'No se pudo guardar el movimiento.');
     } finally {
       setOcupado(false);
     }
@@ -138,7 +157,7 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
   const disponibles = estado?.fondos.filter(item => Number(item.saldo) > 0) ?? [];
 
   return <section>
-    <Excedentes {...excedentes} cambio={actualizarSaldos} />
+    <Excedentes {...excedentes} cambio={actualizarSaldos} revision={revisionExcedentes} />
     <h3>Cobranza</h3>
     {mensaje && <p role="status">{mensaje}</p>}
     {!estado && !mensaje && <p>Cargando saldos…</p>}
@@ -347,7 +366,7 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
                     const resultado = await registrar({...preparar(new FormData(e.currentTarget)),simular:true}) as Pick<NonNullable<typeof prevision>,'saldos'>;
                     setPrevision({id:r.id,saldos:resultado.saldos});
                   } catch (error) {
-                    setMensaje(error instanceof Error ? error.message : 'No se pudo consultar el efecto de la operación.');
+                    await mostrarError(error, 'No se pudo consultar el efecto de la operación.');
                   } finally { setOcupado(false); }
                 }}>
                   <p>{efecto}</p>

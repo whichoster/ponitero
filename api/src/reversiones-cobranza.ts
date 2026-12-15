@@ -89,7 +89,10 @@ export async function revertirEnCobranza(sql:Sql, negocio:string, actor:string, 
         ? sql`exists(select 1 from campo.documentos_compra d where d.id=r.origen and d.negocio=${negocio})`
         : sql`r.negocio=${negocio}`} for update`;
   if (!registro) throw new NotFoundException('Movimiento de cobranza no encontrado.');
-  if (registro.reverso) throw new ConflictException('El movimiento ya fue revertido o anulado.');
+  if (registro.reverso) throw new ConflictException({
+    codigo:'movimiento_ya_revertido',
+    message:'El movimiento ya fue revertido o anulado.',
+  });
   const [calendario]=await sql`select ${fecha}::date>=${registro.fecha}::date valida`;
   if (!calendario.valida) throw new BadRequestException('La fecha debe ser igual o posterior a la del movimiento.');
   if ((tipo==='documento' || ((tipo==='movimiento' || tipo==='credito' || tipo==='excedente') &&

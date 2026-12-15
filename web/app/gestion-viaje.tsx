@@ -8,14 +8,14 @@ type Solicitud = { id:string; viaje:string; reference:string; estado:string; mot
 type Cancelacion = { role:string; solicita:boolean; abierto:boolean; revision?:string; saldosRevision?:{saldoChofer:string|null;saldoProducto:string|null;saldoFlete:string|null;remision?:string;documentos:{folio:string;por_pagar:string}[]}; solicitudes:Solicitud[];
   respaldos:{id:string;etiqueta:string}[]; historial:{id:number;accion:string;fecha:string;motivo:string;email:string}[] };
 
-export function useConsulta<T>(consultar:Consulta,ruta:string) {
+export function useConsulta<T>(consultar:Consulta,ruta:string,revision=0) {
   const [datos,setDatos]=useState<T>();
   const [mensaje,setMensaje]=useState('');
   useEffect(()=>{
     let vigente=true;
     consultar<T>(ruta).then(r=>{ if(vigente) setDatos(r); }).catch(e=>{ if(vigente) setMensaje(e.message); });
     return ()=>{ vigente=false; };
-  },[ruta,consultar]);
+  },[ruta,consultar,revision]);
   return {datos,mensaje,setMensaje,recargar:async()=>setDatos(await consultar<T>(ruta))};
 }
 

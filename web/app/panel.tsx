@@ -1,7 +1,7 @@
 'use client';
 
 import { CancelarViaje, SolicitudesCancelacion, Traslados } from './gestion-viaje';
-import { Catalogos, Evidencias, Excedentes, ExpedienteFiscal, ReporteNegocio, type FichaOperativa } from './gestion-negocio';
+import { Catalogos, Evidencias, ExpedienteFiscal, ReporteNegocio, type FichaOperativa } from './gestion-negocio';
 import { TablaRegistros } from './tabla-registros';
 
 import { usePathname, useRouter } from 'next/navigation';
@@ -38,9 +38,10 @@ const estadoSolicitud: Record<Details['requests'][number]['status'],string> = {
 };
 const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
-async function request<T>(path: string, token = '', method = 'GET', body?: object): Promise<T> {
+async function request<T>(path: string, token = '', method = 'GET', body?: object, cache?: RequestCache): Promise<T> {
   const response = await fetch(api + path, {
     method,
+    cache,
     headers: { ...(token && { Authorization: 'Bearer ' + token }), ...(body && { 'Content-Type': 'application/json' }) },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -130,7 +131,7 @@ export default function Panel() {
   const registrarOperacion = (datos: object) => request(rutaOperacion, token, 'POST', datos);
 
   const rutaCobranza = base + '/cobranza';
-  const cargarCobranza = useCallback(() => request<EstadoCobranza>(rutaCobranza, token), [rutaCobranza, token]);
+  const cargarCobranza = useCallback(() => request<EstadoCobranza>(rutaCobranza, token, 'GET', undefined, 'no-store'), [rutaCobranza, token]);
   const registrarCobranza = (datos: object) => request(rutaCobranza, token, 'POST', datos);
 
   async function run(work: () => Promise<void>) {
@@ -504,8 +505,7 @@ export default function Panel() {
               onClick={() => cambiarApartado('cobranza')}>Consultar saldos</button>}
           </section>}
           {details?.canManageTrips && apartado === 'cobranza' && <>
-            <Excedentes ruta={base+'/saldos-operativos'} consultar={consultarGestion} cambio={async()=>setRevisionVista(n=>n+1)} />
-            <Cobranza key={business.id+':'+revisionVista} viajeFiltrado={viajeSeleccionado} limpiarFiltro={() => cambiarApartado('cobranza')} abrirHistorial={id=>cambiarApartado('historial',id)}
+            <Cobranza key={business.id} excedentes={{ruta:base+'/saldos-operativos',consultar:consultarGestion}} viajeFiltrado={viajeSeleccionado} limpiarFiltro={() => cambiarApartado('cobranza')} abrirHistorial={id=>cambiarApartado('historial',id)}
               cargar={cargarCobranza} registrar={registrarCobranza} ruta={rutaCobranza} obtener={obtenerArchivo} />
           </>}
           {details && apartado !== 'cobranza' && <>

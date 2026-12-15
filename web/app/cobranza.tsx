@@ -1,5 +1,7 @@
 'use client';
 
+import { Excedentes } from './gestion-negocio';
+import type { Consulta } from './gestion-viaje';
 import { descargarNota } from './notas-emitidas';
 import { TablaRegistros } from './tabla-registros';
 
@@ -74,10 +76,11 @@ function DatosMovimiento({ referencia = 'Referencia' }: { referencia?: string })
   </>;
 }
 
-export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrirHistorial,ruta,obtener }: {
+export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrirHistorial,ruta,obtener,excedentes }: {
   viajeFiltrado: string;
   limpiarFiltro: () => void;
   abrirHistorial: (id: string) => void;
+  excedentes: {ruta:string;consultar:Consulta};
   cargar: () => Promise<EstadoCobranza>;
   ruta:string; obtener:(ruta:string)=>Promise<Blob>;
   registrar: (datos: object) => Promise<unknown>;
@@ -101,6 +104,11 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
     return () => { vigente = false; };
   }, [cargar]);
 
+  async function actualizarSaldos() {
+    setEstado(await cargar());
+    setPrevision(undefined);
+  }
+
   async function guardar(event: FormEvent<HTMLFormElement>, preparar: (datos: FormData) => object) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -110,8 +118,7 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
       await registrar(preparar(new FormData(form)));
       delete form.dataset.dirty;
       form.reset();
-      setEstado(await cargar());
-      setPrevision(undefined);
+      await actualizarSaldos();
       setCorregirFondo('');
       setMensaje('Movimiento guardado.');
     } catch (error) {
@@ -131,6 +138,7 @@ export function Cobranza({ cargar, registrar, viajeFiltrado, limpiarFiltro,abrir
   const disponibles = estado?.fondos.filter(item => Number(item.saldo) > 0) ?? [];
 
   return <section>
+    <Excedentes {...excedentes} cambio={actualizarSaldos} />
     <h3>Cobranza</h3>
     {mensaje && <p role="status">{mensaje}</p>}
     {!estado && !mensaje && <p>Cargando saldos…</p>}

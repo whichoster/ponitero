@@ -360,6 +360,32 @@ Registrar el efectivo recibido como crédito a favor del cliente, con fecha, imp
 
 Si el flete agrupa varios viajes, registrar el descuento una sola vez en el encabezado de la remisión agrupada. Los viajes conservan sus importes de flete para el margen. Por ejemplo, una remisión de $40,000 con $10,000 de adelanto aplicado deja $30,000 por cobrar. El descuento reduce el saldo del adelanto y el cobro pendiente, sin modificar la rentabilidad.
 
+### Flete por cobrar de dos viajes — pendiente de confirmación con el contador
+
+**Estado.** Caso sintético para revisión. La definición fiscal y su implementación quedan pendientes de confirmación. La remisión operativa, el saldo agrupado y el detalle de flete por viaje sirven como punto de partida.
+
+**Caso para la reunión.** El Comercializador cobra a Sabormex dos viajes del mismo negocio. Tomar $20,000.00 por viaje como importe operativo de prueba. Confirmar la base de cobro y el tratamiento fiscal antes de usar estas cifras como subtotal o total de un CFDI.
+
+| Paso | Importe en MXN | Resultado operativo esperado |
+| --- | ---: | --- |
+| Flete del viaje 1 | $20,000.00 | El expediente conserva el importe de flete del viaje para su margen. |
+| Flete del viaje 2 | $20,000.00 | El expediente conserva su propio importe de flete para su margen. |
+| Remisión operativa agrupada | $40,000.00 | Ambos viajes quedan vinculados al mismo cobro. |
+| Aplicar un adelanto de Sabormex | $10,000.00 | Aplicar una sola vez al encabezado de la remisión. Quedan $30,000.00 por cobrar. |
+| Conciliar un depósito identificado para flete | $30,000.00 | Aplicar al saldo agrupado. Quedan $0.00 por cobrar y $0.00 disponibles de este depósito. El importe original de cada viaje se conserva. |
+
+Para contrastar el caso, reunir la solicitud o remisión de cobro de flete, la factura de piña, el comprobante del transportista y la evidencia del adelanto y del depósito. Incorporar el XML del flete o el complemento de pago si existen.
+
+**Preguntas para el contador**
+
+1. **Naturaleza del cobro y emisor.** ¿El Comercializador presta o contrata el transporte y lo cobra al cliente, incluye el flete como concepto en la venta de piña o recupera un gasto pagado por cuenta del cliente? ¿Quién emite el comprobante y a nombre de quién?
+2. **Documento y agrupación.** ¿Se usa un CFDI de flete separado, un concepto en el CFDI de piña u otro documento? ¿Cuándo se emite y qué función conserva la remisión operativa? ¿Pueden incluirse ambos viajes en el mismo comprobante? ¿Qué respaldo debe conservarse por traslado, si corresponde Carta Porte y quién la emite?
+3. **Importes y datos obligatorios.** ¿Se cobra por viaje, tonelada u otra unidad? Si se cobra por peso, ¿qué ticket lo respalda y qué redondeo se usa? ¿Qué impuestos y retenciones aplican? Confirmar qué datos se capturan o precargan por viaje y documento, incluidos folios, orden del cliente, transportista, tarifa, emisor y receptor, UUID, XML, conceptos e importes.
+4. **Adelanto y depósito.** ¿Qué comprobante respalda cada ingreso y cómo se vincula al cobro? ¿Cuándo corresponde PUE o PPD y cuándo se requiere complemento de recepción de pagos? Si una transferencia cubre piña y flete, ¿qué evidencia autoriza el reparto? La propuesta es conservarla pendiente de aplicar mientras falte ese desglose.
+5. **Conciliación y correcciones.** ¿Qué diferencias se aceptan por redondeo, cuáles requieren revisión y quién las autoriza? ¿Cómo se documenta una devolución, nota de crédito, sustitución o cancelación? ¿Qué respaldo fiscal puede quedar pendiente aun cuando el saldo operativo llegue a $0.00?
+
+**Orden del trabajo después de la revisión.** Registrar el documento y emisor aprobados, completar la lista de campos obligatorios y acordar el cotejo entre viajes, remisión, CFDI y banco. Con esa definición, implementar únicamente la captura y conciliación acordadas. Validar en localhost el caso completo, un depósito mixto sin desglose y una corrección con historial. En la prueba principal, comprobar el descuento único de $10,000.00, el saldo final de $0.00 y la conservación de $20,000.00 de flete por viaje.
+
 ## 5. Caso de validación con la segunda hoja del cuaderno
 
 | Dato | Valor | Observación |
@@ -596,7 +622,7 @@ Ejecutar el recorrido en computadora y celular. En ambas vistas, comprobar que s
 
 1. Confirmar los datos y formatos para la captura inicial y la conciliación fiscal de la venta de piña.
 
-2. Revisar con el contador, fuera del sistema, la documentación y el tratamiento fiscal del flete por cobrar.
+2. Confirmar con el contador el [caso de flete por cobrar de dos viajes](#flete-por-cobrar-de-dos-viajes--pendiente-de-confirmación-con-el-contador), incluido el documento, el emisor y las reglas de conciliación.
 
 3. Mantener el ejemplo del cuaderno como caso independiente y usar los comprobantes de Sabormex para validar el flujo de recepción, facturación y cobro.
 

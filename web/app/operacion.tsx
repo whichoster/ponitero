@@ -98,9 +98,9 @@ function DetallePesajeCompra({ ticket, muestraEstimacion }: { ticket: Fila; mues
   </>;
 }
 
-function Formulario({ titulo, accion, campos, enviar, inicial, tickets, beneficiario, valoresIniciales, children, canastosViaje, panelRef, claveBorrador, fincas, sugerencias, integrado = false, volverIntegrado, etiquetaGuardar = 'Guardar' }: {
+function Formulario({ titulo, accion, campos, enviar, inicial, tickets, beneficiario, valoresIniciales, children, canastosViaje, panelRef, claveBorrador, fincas, sugerencias, gastosRegistrados, integrado = false, volverIntegrado, etiquetaGuardar = 'Guardar' }: {
   titulo: string; accion: string; campos: Campo[];
-  enviar: (datos: object) => Promise<boolean>; inicial?: object; tickets?: Fila[]; beneficiario?: string; valoresIniciales?: Fila; children?: ReactNode; canastosViaje?: string; panelRef?: React.Ref<HTMLDetailsElement>; claveBorrador?: string; fincas?: { id: string; nombre: string; productor?: string }[]; sugerencias?: Fila[]; integrado?: boolean; volverIntegrado?: () => void; etiquetaGuardar?: string;
+  enviar: (datos: object) => Promise<boolean>; inicial?: object; tickets?: Fila[]; beneficiario?: string; valoresIniciales?: Fila; children?: ReactNode; canastosViaje?: string; panelRef?: React.Ref<HTMLDetailsElement>; claveBorrador?: string; fincas?: { id: string; nombre: string; productor?: string }[]; sugerencias?: Fila[]; gastosRegistrados?: Fila[]; integrado?: boolean; volverIntegrado?: () => void; etiquetaGuardar?: string;
 }) {
   const [guardando, setGuardando] = useState(false);
   const [adicionales, setAdicionales] = useState<GastoAdicional[]>([]);
@@ -118,10 +118,21 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
   const [fincaId, setFincaId] = useState<string | undefined>();
   const fincaElegida = fincas?.find(ficha => ficha.id === (fincaId ?? precarga.fincaId ??
     fincas.find(item => item.nombre === precarga.finca)?.id));
-  const [ticketId, setTicketId] = useState('');
+  const [ticketId, setTicketId] = useState(() => {
+    const unico = tickets?.length === 1 ? tickets[0].id : undefined;
+    return accion === 'gastos' && unico && gastosRegistrados?.some(gasto => gasto.ticket === unico) ? unico : '';
+  });
   const ticketElegido = tickets?.find(ticket => ticket.id === ticketId);
-  const [tarifas, setTarifas] = useState<Record<string, string>>({});
-  const conceptosBase = ticketElegido ? conceptosTicket : gastosFijos;
+  const gastosDeLaSeleccion = gastosRegistrados?.filter(gasto => (gasto.ticket ?? '') === ticketId) ?? [];
+  const conceptosRegistrados = new Set(ticketElegido ? gastosDeLaSeleccion.map(gasto => gasto.concepto?.trim().toLowerCase()) : []);
+  const conceptosBase = (ticketElegido ? conceptosTicket : gastosFijos).filter(concepto => !conceptosRegistrados.has(concepto));
+  const opcionesAdicionales = gastosOpcionales.filter(([concepto]) => !conceptosRegistrados.has(concepto));
+  const adicionalesDisponibles = adicionales.filter(partida => !conceptosRegistrados.has(partida.concepto));
+  function tarifasSugeridas(id: string) {
+    return Object.fromEntries((sugerencias ?? []).filter(item => item.ticket === id && gastosFijos.includes(item.concepto ?? ''))
+      .map(item => [item.concepto!, item.tarifa ?? '']));
+  }
+  const [tarifas, setTarifas] = useState<Record<string, string>>(() => tarifasSugeridas(ticketId));
 
 
   function limpiarGastos() {
@@ -151,9 +162,9 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
     const valores = Object.fromEntries([...new FormData(form)].filter(([, value]) => value !== ''));
     const partidasFijas = conceptosBase.flatMap(concepto => {
       const valor = ticketElegido ? tarifas[concepto] : valores[concepto];
-      return valor && !adicionales.some(partida => partida.concepto === concepto) ? [{ concepto, ...(ticketElegido ? { tarifa: valor } : { importe: valor }) }] : [];
+      return valor && !adicionalesDisponibles.some(partida => partida.concepto === concepto) ? [{ concepto, ...(ticketElegido ? { tarifa: valor } : { importe: valor }) }] : [];
     });
-    const partidas = [...partidasFijas, ...adicionales.map(({ concepto, cantidad, tarifaUnitaria }) =>
+    const partidas = [...partidasFijas, ...adicionalesDisponibles.map(({ concepto, cantidad, tarifaUnitaria }) =>
       ({ concepto, cantidad, tarifaUnitaria }))];
     if (accion === 'compra') claveCaptura.current ??= crypto.randomUUID();
     guardarBorrador(form);
@@ -172,7 +183,10 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
             }
           }
         }
-        limpiarGastos();
+        if (accion === 'gastos' && ticketElegido) {
+          setAdicionales([]);
+          setTarifas({});
+        } else limpiarGastos();
         if (esPesaje) setNetoCalculado(netoOrigen(valoresIniciales?.bruto,valoresIniciales?.tara,valoresIniciales?.descuentos));
         delete form.dataset.dirty;
       }
@@ -214,16 +228,20 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
           <label>Asociar gasto a<select name="ticket" value={ticketId} onChange={event => {
             const id = event.target.value;
             setTicketId(id);
-            setTarifas(Object.fromEntries((sugerencias ?? []).filter(item => item.ticket === id && gastosFijos.includes(item.concepto ?? ''))
-              .map(item => [item.concepto!, item.tarifa ?? ''])));
+            setTarifas(tarifasSugeridas(id));
           }}>
             <option value="">Gasto general del viaje</option>
             {tickets?.map(ticket => <option key={ticket.id} value={ticket.id ?? ''}>
-              {ticket.folio} · {ticket.finca} · {ticket.kg} kg
+              {ticket.folio} · {ticket.finca} · {ticket.kg} kg · {ticket.peso_confirmado_en ? 'Confirmados' : 'Provisionales'}
             </option>)}
           </select></label>
-          {ticketElegido && <p>Peso del ticket <strong>{Number(ticketElegido.kg).toLocaleString('es-MX')} kg</strong></p>}
-          {conceptosBase.filter(concepto => !adicionales.some(partida => partida.concepto === concepto)).map(concepto => <label key={concepto + (ticketElegido ? '-tarifa' : '-importe')}>
+          {ticketElegido && <p>Peso del ticket <strong>{Number(ticketElegido.kg).toLocaleString('es-MX')} kg</strong>
+            {!ticketElegido.peso_confirmado_en && <> · Provisional. Corte y Estiba requieren peso confirmado para aprobarse.</>}
+          </p>}
+          {gastosDeLaSeleccion.length > 0 && <InventarioGastos
+            nombre={ticketElegido ? 'Gastos guardados del folio' : 'Gastos generales guardados'}
+            gastos={gastosDeLaSeleccion} ticket={ticketElegido} />}
+          {conceptosBase.filter(concepto => !adicionalesDisponibles.some(partida => partida.concepto === concepto)).map(concepto => <label key={concepto + (ticketElegido ? '-tarifa' : '-importe')}>
             {concepto.charAt(0).toUpperCase() + concepto.slice(1)} {ticketElegido ? '· MXN por tonelada' : '· MXN'}
             {ticketElegido ? <>
               <input inputMode="decimal" pattern="[0-9]{1,9}([.][0-9]{1,4})?" value={tarifas[concepto] ?? ''}
@@ -236,14 +254,14 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
           </label>)}
           <fieldset className="conceptos-adicionales">
             <legend>Conceptos adicionales</legend>
-            {adicionales.map(partida => <div className="captura partida-adicional" key={partida.id}>
+            {adicionalesDisponibles.map(partida => <div className="captura partida-adicional" key={partida.id}>
               <label>Concepto<select required value={partida.concepto} onChange={event => {
                 const concepto = event.target.value;
                 actualizarAdicional(partida.id, { concepto, cantidad: concepto === 'canastos' ? canastosViaje ?? '' : '' });
               }}>
                 <option value="">Selecciona un concepto</option>
-                {gastosOpcionales.map(([valor, etiqueta]) => <option key={valor} value={valor}
-                  disabled={adicionales.some(otra => otra.id !== partida.id && otra.concepto === valor)}>{etiqueta}</option>)}
+                {opcionesAdicionales.map(([valor, etiqueta]) => <option key={valor} value={valor}
+                  disabled={adicionalesDisponibles.some(otra => otra.id !== partida.id && otra.concepto === valor)}>{etiqueta}</option>)}
               </select></label>
               <label>Cantidad<input required value={partida.cantidad} inputMode="numeric"
                 pattern="[1-9][0-9]{0,8}" onChange={event => actualizarAdicional(partida.id, { cantidad: event.target.value })} /></label>
@@ -256,7 +274,7 @@ function Formulario({ titulo, accion, campos, enviar, inicial, tickets, benefici
                 setAdicionales(previos => previos.filter(otra => otra.id !== partida.id));
               }}>Quitar {gastosOpcionales.find(([valor]) => valor === partida.concepto)?.[1] ?? 'concepto'}</button>
             </div>)}
-            <button type="button" className="secondary" disabled={guardando || adicionales.length >= gastosOpcionales.length}
+            <button type="button" className="secondary" disabled={guardando || adicionalesDisponibles.length >= opcionesAdicionales.length}
               onClick={event => {
                 if (event.currentTarget.form) event.currentTarget.form.dataset.dirty = 'true';
                 const id = siguienteAdicional.current++;
@@ -345,7 +363,7 @@ function PlanCompra({ resumen, plan, registrar, guardar }: {
     }
   }
   return <details className="accion"><summary>Planear la compra</summary>
-    <p>{resumen.kg_comprados} kg comprados · {resumen.kg_pendientes ?? '—'} kg pendientes según la apertura</p>
+    <p>{resumen.kg_capturados} kg capturados · {resumen.kg_comprados} kg confirmados · {resumen.kg_pendientes ?? '—'} kg por capturar según la apertura</p>
     <form className="captura" onSubmit={calcular}>
       <label>Carga prevista en kg<input name="kg" defaultValue={plan?.kg ?? resumen.kg_previstos ?? ''} required inputMode="decimal" /></label>
       <label>Merma estimada (%)<input name="merma" defaultValue={plan?.merma ?? merma} required inputMode="decimal" /></label>
@@ -490,8 +508,9 @@ function InventarioGastos({ nombre, gastos, ticket }: { nombre: string; gastos: 
     {titulo:'Importe',numero:true},'Estado']}
     filas={gastos.map(gasto=>({id:gasto.id!,celdas:[gasto.concepto,gasto.beneficiario,gasto.fecha?.slice(0,10),
       detalleGastoUnitario(gasto).replace(/^ · /,'') ||
-        (gasto.tarifa != null && ticket?.kg != null ? `(${ticket.kg} kg ÷ 1,000) × ${pesos.format(Number(gasto.tarifa))}/t` : null),
-      gasto.importe == null ? null : pesos.format(Number(gasto.importe)), gasto.estado]}))}
+        (gasto.tarifa != null ? `${pesos.format(Number(gasto.tarifa))}/t` : null),
+      gasto.importe == null ? null : pesos.format(Number(gasto.importe)),
+      gasto.requiere_revision_ticket ? `${gasto.estado} · Revisar cambio de peso` : gasto.estado]}))}
     total={ticket?.gastos_aprobados == null ? undefined :
       ['Total aprobado',null,null,null,pesos.format(Number(ticket.gastos_aprobados))]} />;
 }
@@ -624,6 +643,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
             Object.entries(vehiculo).filter(([campo, valor]) => valor && ['chofer','placas','vehiculo','canastos','tara'].includes(campo)),
           ) }} tabla />
           <h5>Inventario de compras</h5>
+          <p>{resumen.kg_capturados} kg capturados · {resumen.kg_comprados} kg confirmados · {resumen.kg_pendientes_confirmar} kg por confirmar</p>
           {!datos.compras.length && <p>Sin tickets activos.</p>}
           <TablaRegistros nombre="Inventario de compras" compacta columnas={['Folio de compra',
             {titulo:'Productor',detalle:true},{titulo:'Finca',detalle:true},{titulo:'Variedad',detalle:true},
@@ -639,7 +659,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
               contenido:<><DetallePesajeCompra ticket={ticket} muestraEstimacion={puedeRevisar} />
                 <InventarioGastos nombre={`Gastos de ${ticket.folio}`} ticket={ticket}
                   gastos={(datos.gastos ?? []).filter(gasto=>gasto.ticket===ticket.id)} /></>}))}
-            total={['Total activo',null,null,null,resumen.kg_comprados]} />
+            total={['Total capturado',null,null,null,resumen.kg_capturados]} />
           {!!(datos.compras.length || datos.comprasCanceladas?.length) && <button type="button" className="secondary" onClick={()=>{
             setSeccion('compras');
             requestAnimationFrame(()=>{
@@ -694,8 +714,9 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
           {administra && !cerrado && !reasignado && <PlanCompra key={datos.planes?.at(-1)?.id ?? 'inicial'} resumen={resumen} plan={datos.planes?.at(-1)}
             registrar={registrar} guardar={enviar} />}
 
-          <p>Folio del viaje {resumen.folio_compra} · {resumen.kg_comprados} kg comprados
-            {resumen.kg_pendientes != null && <> · {resumen.kg_pendientes} kg pendientes</>}
+          <p>Folio del viaje {resumen.folio_compra} · {resumen.kg_capturados} kg capturados · {resumen.kg_comprados} kg confirmados
+            · {resumen.kg_pendientes_confirmar} kg por confirmar
+            {resumen.kg_pendientes != null && <> · {resumen.kg_pendientes} kg por capturar</>}
           </p>
           {puedeCapturarTicket && <Formulario titulo="Agregar ticket de productor o de báscula"
             accion="compra" enviar={enviar} panelRef={ticketForm} claveBorrador={claveBorrador}
@@ -795,7 +816,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
             <div hidden={!cerrado && modoGasto !== 'nuevo'}>
               <Formulario titulo="Capturar gasto" integrado accion="gastos" enviar={enviar}
                 beneficiario={datos.beneficiario} campos={camposGasto} tickets={datos.compras}
-                sugerencias={datos.sugerencias} canastosViaje={vehiculo.canastos ?? aperturaViaje?.canastos} />
+                sugerencias={datos.sugerencias} gastosRegistrados={datos.gastos} canastosViaje={vehiculo.canastos ?? aperturaViaje?.canastos} />
             </div>
             {!cerrado && modoGasto === 'borrador' && <Formulario titulo="Guardar borrador" integrado
               volverIntegrado={()=>setModoGasto('nuevo')} accion="guardarBorradorGasto" etiquetaGuardar="Guardar borrador"
@@ -861,7 +882,9 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
           <TablaRegistros nombre="Pesos del viaje" compacta columnas={['Fuente',{titulo:'Peso (kg)',numero:true}]}
             filas={[
               ['Previsto en la apertura', resumen.kg_previstos],
-              ['Comprado según tickets de origen', resumen.kg_comprados],
+              ['Capturado en tickets de origen', resumen.kg_capturados],
+              ['Confirmado en tickets de origen', resumen.kg_comprados],
+              ['Pendiente de confirmar en origen', resumen.kg_pendientes_confirmar],
               ['Salida según remisión estimada', salida ? datos.entrega?.kg : null],
               ['Neto confirmado en planta', resumen.kg_ticket],
               ['Correo de recepción', datos.recepcion?.kg_correo],

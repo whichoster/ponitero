@@ -105,7 +105,8 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
         case when r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en then r.kg_correo end kg_correo,
         case when r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en then r.venta end venta,
         case when e.datos_salida is not null and f.confirmado_en is not null then e.kg-f.kg end diferencia_salida_kg,
-        coalesce(c.kg,0) kg_comprados, coalesce(c.importe,0) costo_compra,
+        coalesce(c.kg,0) kg_capturados, coalesce(c.confirmados,0) kg_comprados,
+        coalesce(c.kg,0)-coalesce(c.confirmados,0) kg_pendientes_confirmar, coalesce(c.importe,0) costo_compra,
         coalesce(g.total,0)+coalesce(traslado.gasto,0) gastos_aprobados, coalesce(g.pendientes,0) gastos_pendientes,
         g.resumen_gastos,
         coalesce(a.total,0)+coalesce(traslado.abono,0) abonos_chofer
@@ -114,7 +115,10 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
       left join campo.recepciones r on r.viaje=t.id
       left join campo.tickets_fabrica f on f.viaje=t.id
       left join campo.remisiones_entrega e on e.viaje=t.id
-      cross join lateral (select sum(kg) kg,sum(importe) importe from campo.compras where viaje=t.id and cancelada_en is null) c
+      cross join lateral (
+        select sum(kg) kg,sum(kg) filter(where peso_confirmado_en is not null) confirmados,sum(importe) importe
+        from campo.compras where viaje=t.id and cancelada_en is null
+      ) c
       cross join lateral (
         select sum(importe) filter(where estado='aprobado') total,
           count(*) filter(where estado<>'aprobado') pendientes,
@@ -130,11 +134,11 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
       cross join lateral (select sum(importe) total from campo.abonos_chofer where viaje=t.id) a
       where t.id=${viaje}
     ), calculo as (
-      select *, case when kg_previstos is not null then greatest(0, kg_previstos::numeric-kg_comprados) end kg_pendientes,
+      select *, case when kg_previstos is not null then greatest(0, kg_previstos::numeric-kg_capturados) end kg_pendientes,
         round(kg_ticket * (acuerdos->>'fleteChofer')::numeric / 1000,2) flete_chofer,
         round(kg_ticket * (acuerdos->>'fleteCliente')::numeric / 1000,2) flete_cliente,
         case when kg_ticket=kg_correo then venta end venta_confirmada,
-        kg_comprados-kg_ticket merma_kg
+        case when kg_pendientes_confirmar=0 then nullif(kg_comprados,0)-kg_ticket end merma_kg
       from base
     ), resultado as (
       select *, costo_compra + gastos_aprobados + coalesce(flete_chofer,0) costo,
@@ -227,6 +231,22 @@ export async function borradoresAlCierre(sql: Sql, viaje: string) {
     md5(jsonb_agg(to_jsonb(b) order by b.id)::text) huella
     from campo.borradores_gasto b where b.viaje=${viaje}`;
   return estado;
+}
+
+async function importesDeCorteYEstiba(sql: Sql, gastos: string[]) {
+  const partidas = await sql`select g.id,c.folio,g.concepto,c.peso_confirmado_en,c.cancelada_en,
+      round(c.kg*g.tarifa/1000,2)::text importe
+    from campo.gastos g join campo.compras c on c.id=g.ticket
+    where g.id=any(${gastos}::uuid[]) and lower(btrim(g.concepto)) in ('corte','estiba')`;
+  for (const partida of partidas) {
+    if (!partida.peso_confirmado_en || partida.cancelada_en) {
+      throw new ConflictException('Confirma el peso de '+partida.folio+' antes de aprobar Corte o Estiba.');
+    }
+    if (!partida.importe || Number(partida.importe)<=0 || Number(partida.importe)>=1000000000000) {
+      throw new ConflictException('Verifica la tarifa y el importe de '+partida.concepto+' en '+partida.folio+'.');
+    }
+  }
+  return partidas;
 }
 
 export async function registrarOperacion(
@@ -499,8 +519,12 @@ export async function registrarOperacion(
           if (!datos.motivo) throw new BadRequestException('Indica el motivo para aprobar un gasto propio.');
         }
       }
-      const nuevos = await sql`update campo.gastos set estado=${datos.estado},requiere_revision_ticket=false,motivo_resolucion=${datos.motivo ?? null}
-        where viaje=${viaje} and id=any(${ids}::uuid[]) returning id,estado,importe`;
+      const importes = datos.estado==='aprobado' ? await importesDeCorteYEstiba(sql,ids) : [];
+      const nuevos = await sql`update campo.gastos g set estado=${datos.estado},requiere_revision_ticket=false,
+        motivo_resolucion=${datos.motivo ?? null},
+        importe=coalesce((select p.importe from jsonb_to_recordset(${sql.json(importes.map(({id,importe})=>({id,importe})))}::jsonb)
+          as p(id uuid,importe numeric) where p.id=g.id),g.importe)
+        where viaje=${viaje} and g.id=any(${ids}::uuid[]) returning g.id,g.estado,g.importe`;
       return datos.accion === 'resolverGasto' ? { previo:previos[0],nuevo:nuevos[0] } : { previos,nuevos };
     }
     case 'revision': {
@@ -514,7 +538,7 @@ export async function registrarOperacion(
       return { previo, propuesta };
     }
     case 'resolverCorreccionGasto': {
-      const [previo] = await sql`select c.*,g.estado,g.importe from campo.correcciones_gasto c
+      const [previo] = await sql`select c.*,g.estado,g.importe,g.requiere_revision_ticket from campo.correcciones_gasto c
         join campo.gastos g on g.id=c.gasto where g.viaje=${viaje} and c.id=${datos.correccion}`;
       if (!previo || previo.decision) throw new ConflictException('La propuesta ya se resolvió o no está disponible.');
       if (datos.decision==='aprobada') {
@@ -526,6 +550,13 @@ export async function registrarOperacion(
         }
         if (previo.estado!==previo.previo_estado || previo.importe!==previo.previo_importe) {
           throw new ConflictException('El gasto cambió. Rechaza la propuesta y registra una nueva.');
+        }
+        if (previo.estado_propuesto==='aprobado') {
+          const [calculado] = await importesDeCorteYEstiba(sql,[previo.gasto]);
+          if (calculado && previo.requiere_revision_ticket && Number(calculado.importe)!==Number(previo.importe_propuesto)) {
+            throw new ConflictException('El nuevo importe debe coincidir con el peso confirmado de '+calculado.folio+
+              ' y su tarifa por tonelada ($'+calculado.importe+').');
+          }
         }
         await sql`update campo.gastos set estado=${previo.estado_propuesto},importe=${previo.importe_propuesto},
           requiere_revision_ticket=false,motivo_resolucion=${datos.motivo} where id=${previo.gasto}`;

@@ -123,14 +123,17 @@ async function access(sql: Query, businessId: string, userId: string, write: boo
 }
 
 function gastosVisibles(gastos: postgres.Row[]) {
-  return gastos.map(({ id, ticket, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa, tarifa_unitaria, motivo_resolucion }) =>
-    ({ id, ticket, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa, tarifa_unitaria, motivo_resolucion }));
+  return gastos.map(({ id, ticket, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa, tarifa_unitaria, motivo_resolucion, requiere_revision_ticket }) =>
+    ({ id, ticket, concepto, fecha, beneficiario, importe, estado, cantidad, tarifa, tarifa_unitaria, motivo_resolucion, requiere_revision_ticket }));
 }
 
 function conflict(error: unknown): never {
   if (error instanceof postgres.PostgresError && error.code === '23505') {
     if (['compras_negocio_folio_key','compras_negocio_folio_activo_key'].includes(error.constraint_name ?? '')) {
       throw new ConflictException('Ese Folio de compra ya corresponde a un ticket activo de este negocio.');
+    }
+    if (error.constraint_name === 'gastos_ticket_concepto_key') {
+      throw new ConflictException('Ya existe un gasto de este concepto para el Folio de compra. Revisa el registro existente.');
     }
     if (error.constraint_name === 'xml_fiscal_pkey') throw new ConflictException('Este UUID ya se encuentra en el expediente fiscal del negocio.');
     throw new ConflictException('Ya existe un registro con esos datos.');
@@ -942,7 +945,8 @@ class CampoController {
         sugerencias: result.sugerencias,
         gastos: permisos.revisarOperaciones ? result.gastos : gastosVisibles(result.gastos),
         resumen: { folio_compra: result.resumen.folio_compra, kg_pendientes: result.resumen.kg_pendientes,
-          kg_comprados: result.resumen.kg_comprados, acuerdos: Boolean(result.resumen.acuerdos), cerrado_en: result.resumen.cerrado_en, reasignado_en: result.resumen.reasignado_en, cancelado_en: result.resumen.cancelado_en },
+          kg_comprados: result.resumen.kg_comprados, kg_capturados: result.resumen.kg_capturados,
+          kg_pendientes_confirmar: result.resumen.kg_pendientes_confirmar, acuerdos: Boolean(result.resumen.acuerdos), cerrado_en: result.resumen.cerrado_en, reasignado_en: result.resumen.reasignado_en, cancelado_en: result.resumen.cancelado_en },
         comprasCanceladas: result.comprasCanceladas,
         compras: result.compras.map(({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, tarifa, gastos_aprobados, bruto, tara, descuentos, precio_sugerido, importe_estimado }) =>
           ({ id, folio, finca, kg, productor, variedad, peso_confirmado_en, version, gastos_aprobados, bruto, tara, descuentos,

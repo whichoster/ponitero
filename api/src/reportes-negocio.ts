@@ -36,7 +36,7 @@ export async function reporteNegocio(sql:postgres.TransactionSql,negocio:string,
       left join campo.resumen_traslados_viaje m on m.viaje=t.id
       left join campo.saldos_linea_cobro p on p.viaje=t.id and p.concepto='producto'
       left join prorrateo_flete l on l.viaje=t.id
-      cross join lateral(select sum(kg) kg,sum(importe) importe from campo.compras where viaje=t.id and cancelada_en is null)c
+      cross join lateral(select sum(kg) filter(where peso_confirmado_en is not null) kg,sum(importe) importe from campo.compras where viaje=t.id and cancelada_en is null)c
       cross join lateral(select sum(importe) importe from campo.gastos where viaje=t.id and estado='aprobado')g
       cross join lateral(select sum(importe) importe from campo.abonos_chofer where viaje=t.id)a
       cross join lateral(select sum(por_pagar) por_pagar,sum(total) documentado from campo.saldos_productor where viaje=t.id)sp

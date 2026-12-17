@@ -13,13 +13,28 @@ export type NegocioPlataforma = {
   solicitudes: number;
 };
 
-const estados = { pendiente: 'Pendiente de aprobación', aprobado: 'Aprobado' };
+export type NegocioEliminado = Omit<NegocioPlataforma, 'fecha' | 'solicitudes' | 'status'> & {
+  status: NegocioPlataforma['status'] | 'suspendido';
+  deleted_at: string;
+  responsable: string | null;
+  motivo: string | null;
+};
 
-export function NegociosPlataforma({ cargar, aprobar, abrir }: {
+const estados = { pendiente: 'Pendiente de aprobación', aprobado: 'Aprobado', suspendido: 'Suspendido' };
+const fechaBaja = new Intl.DateTimeFormat('es-MX', {
+  dateStyle:'short', timeStyle:'short', timeZone:'America/Mexico_City',
+});
+
+type HistorialProps = {
+  cargarEliminados: () => Promise<NegocioEliminado[]>;
+  restaurar: (id: string, motivo: string) => Promise<boolean>;
+};
+
+export function NegociosPlataforma({ cargar, aprobar, abrir, cargarEliminados, restaurar }: {
   cargar: () => Promise<NegocioPlataforma[]>;
   aprobar: (id: string, motivo: string) => Promise<boolean>;
   abrir: (id: string) => void;
-}) {
+} & HistorialProps) {
   const [negocios, setNegocios] = useState<NegocioPlataforma[]>();
   const [estado, setEstado] = useState('');
   const [seleccion, setSeleccion] = useState<NegocioPlataforma>();
@@ -96,5 +111,81 @@ export function NegociosPlataforma({ cargar, aprobar, abrir }: {
           }}>Aprobar negocio</button>}
         </div>,
       }))} />
+    <HistorialNegocios cargarEliminados={cargarEliminados} restaurar={restaurar}
+      actualizarVigentes={async () => setNegocios(await cargar())} />
   </section>;
+}
+
+
+function HistorialNegocios({ cargarEliminados, restaurar, actualizarVigentes }: HistorialProps & {
+  actualizarVigentes: () => Promise<void>;
+}) {
+  const [registros, setRegistros] = useState<NegocioEliminado[]>();
+  const [seleccion, setSeleccion] = useState<NegocioEliminado>();
+  const [ocupado, setOcupado] = useState(false);
+  const [aviso, setAviso] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let vigente = true;
+    cargarEliminados().then(filas => { if (vigente) setRegistros(filas); })
+      .catch(causa => { if (vigente) setError(causa.message); });
+    return () => { vigente = false; };
+  }, [cargarEliminados]);
+
+  async function confirmar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    if (!seleccion || ocupado) return;
+    const motivo = String(new FormData(evento.currentTarget).get('motivo') ?? '').trim();
+    if (motivo.length < 3) {
+      setError('Escribe un motivo de al menos tres caracteres.');
+      return;
+    }
+    setOcupado(true);
+    setError('');
+    setAviso('');
+    try {
+      const yaRestaurado = await restaurar(seleccion.id, motivo);
+      setSeleccion(undefined);
+      const actualizarHistorial = cargarEliminados().then(setRegistros);
+      await Promise.all([actualizarHistorial, actualizarVigentes()]);
+      setAviso(yaRestaurado ? 'El negocio ya fue restaurado. Se actualizó el historial.' : 'Negocio restaurado.');
+    } catch (causa) {
+      setError(causa instanceof Error ? causa.message : 'No se pudo restaurar el negocio.');
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return <details>
+    <summary>Historial de negocios eliminados</summary>
+    {error && <p role="alert">{error}</p>}
+    {aviso && <p role="status">{aviso}</p>}
+    {!registros && !error && <p>Cargando historial…</p>}
+    {registros?.length === 0 && <p>Sin negocios eliminados.</p>}
+    {seleccion && <form key={seleccion.id} className="captura" onSubmit={confirmar}>
+      <p>Restaurar <strong>{seleccion.name}</strong> · {estados[seleccion.status]}</p>
+      <label>Motivo<input name="motivo" minLength={3} maxLength={300} required /></label>
+      <div className="acciones">
+        <button disabled={ocupado}>Confirmar restauración</button>
+        <button type="button" className="secondary" disabled={ocupado} onClick={() => {
+          setSeleccion(undefined);
+          setError('');
+        }}>Cancelar</button>
+      </div>
+    </form>}
+    <TablaRegistros nombre="Historial de negocios eliminados" columnas={[
+      'Negocio', {titulo:'Titular',detalle:true}, 'Estado anterior', 'Fecha de eliminación',
+      {titulo:'Responsable',detalle:true}, {titulo:'Motivo',detalle:true},
+    ]} filas={(registros ?? []).map(negocio => ({
+      id:negocio.id,
+      celdas:[negocio.name, negocio.titular ?? 'Sin registro', estados[negocio.status],
+        fechaBaja.format(new Date(negocio.deleted_at)), negocio.responsable ?? 'Sin registro', negocio.motivo ?? 'Sin registro'],
+      acciones:<button type="button" disabled={ocupado || !!seleccion} onClick={() => {
+        setSeleccion(negocio);
+        setAviso('');
+        setError('');
+      }}>Restaurar negocio</button>,
+    }))} />
+  </details>;
 }

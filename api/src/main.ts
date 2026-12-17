@@ -277,6 +277,54 @@ class CampoController {
     });
   }
 
+  @Get('platform/businesses/deleted')
+  @ApiBearerAuth()
+  async negociosEliminados(@Headers('authorization') header: string) {
+    const user = await actor(header);
+    return db.begin(async sql => {
+      if (!await isSuper(sql, user.id)) throw new ForbiddenException('Solo el superadministrador puede consultar los negocios eliminados.');
+      return sql`select b.id,b.name,b.status,titular.email titular,b.deleted_at,
+        responsable.email responsable,baja.details->>'reason' motivo
+        from campo.businesses b
+        left join auth.users titular on titular.id=b.owner_id
+        left join lateral (
+          select a.actor_id,a.details from campo.audit a
+          where a.business_id=b.id and a.action='eliminacion_negocio' order by a.id desc limit 1
+        ) baja on true
+        left join auth.users responsable on responsable.id=baja.actor_id
+        where b.deleted_at is not null order by b.deleted_at desc,b.id`;
+    });
+  }
+
+  @Post('platform/businesses/:id/restore')
+  @ApiBearerAuth()
+  @input(deletionInput)
+  async restaurarNegocio(@Headers('authorization') header: string, @Param('id') id: string, @Body() body: unknown) {
+    const user = await actor(header);
+    const negocio = parse(uuid, id);
+    const { reason } = parse(deletionInput, body);
+    return db.begin(async sql => {
+      if (!await isSuper(sql, user.id)) throw new ForbiddenException('Solo el superadministrador puede restaurar negocios.');
+      const [anterior] = await sql`select status,deleted_at from campo.businesses where id=${negocio} for update`;
+      if (!anterior) throw new NotFoundException('Negocio no encontrado.');
+      if (!anterior.deleted_at) throw new ConflictException({ codigo:'negocio_ya_restaurado', message:'El negocio ya fue restaurado.' });
+      const [restaurado] = await sql`update campo.businesses set deleted_at=null where id=${negocio} returning id,name,status`;
+      await audit(sql, negocio, user.id, 'restauracion_negocio',
+        { reason, status: anterior.status, deleted_at: anterior.deleted_at });
+      return restaurado;
+    }).catch(error => {
+      if (error instanceof postgres.PostgresError && error.code === '23505') {
+        if (error.constraint_name === 'businesses_active_owner') {
+          throw new ConflictException('El titular ya tiene otro negocio vigente.');
+        }
+        if (error.constraint_name === 'businesses_active_name') {
+          throw new ConflictException('Ya hay un negocio vigente con ese nombre.');
+        }
+      }
+      throw error;
+    });
+  }
+
   @Patch('businesses/:id/status')
   @ApiBearerAuth()
   @input(statusInput)

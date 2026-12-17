@@ -79,6 +79,7 @@ export default function Panel() {
   const [business, setBusiness] = useState<Business | null>(null);
   const [details, setDetails] = useState<Details | null>(null);
   const [register, setRegister] = useState(false);
+  const [recuperar, setRecuperar] = useState(false);
   const [negociosRegistro, setNegociosRegistro] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -340,6 +341,8 @@ export default function Panel() {
   const viajesCancelados = details?.trips.filter(trip=>trip.cancelado_en) ?? [];
   const volverAlListado = apartado==='historial' ? 'historial' : apartado==='compras' ? 'compras' : 'viajes';
 
+  if (pathname === '/restablecer-contrasena') return null;
+
   return <main onChange={event => {
     const campo = event.target as HTMLInputElement | HTMLSelectElement;
     if (campo.form && !campo.form.hasAttribute('data-dirty')) campo.form.dataset.dirty = 'true';
@@ -356,7 +359,21 @@ export default function Panel() {
     {error && <p role="alert" className="error">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {!profile ? <section className="panel login">
-      <h1>{register ? 'Crear cuenta' : 'Iniciar sesión'}</h1>
+      <h1>{recuperar ? 'Recuperar contraseña' : register ? 'Crear cuenta' : 'Iniciar sesión'}</h1>
+      {recuperar ? <>
+        <form onSubmit={event => submit(event, async data => {
+          const resultado = await request<{message:string}>('/auth/password-recovery', '', 'POST', { email:data.get('email') });
+          setNotice(resultado.message);
+        })}>
+          <label>Correo de la cuenta<input name="email" type="email" autoComplete="email" maxLength={254} required /></label>
+          <button disabled={busy}>Enviar enlace</button>
+        </form>
+        <button type="button" className="secondary" disabled={busy} onClick={() => {
+          setRecuperar(false);
+          setError('');
+          setNotice('');
+        }}>Volver a iniciar sesión</button>
+      </> : <>
       <form key={String(register)} onSubmit={event => submit(event, async data => {
         const body = { email: data.get('email'), password: data.get('password') };
         if (register) {
@@ -403,6 +420,12 @@ export default function Panel() {
       })}>
         Crear cuenta
       </button>}
+      {!register && <button type="button" className="secondary" disabled={busy} onClick={() => {
+        setRecuperar(true);
+        setError('');
+        setNotice('');
+      }}>¿Olvidaste tu contraseña?</button>}
+      </>}
     </section> : rutaEmpleados ? negocioEmpleados ? <Empleados
       key={negocioEmpleados.id} nombre={negocioEmpleados.name}
       consultar={consultarEmpleados}

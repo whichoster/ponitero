@@ -20,3 +20,7 @@ enable_signup = true
 [auth.email]
 enable_signup = true
 enable_confirmations = false
+
+[auth.email.template.recovery]
+subject = "Restablece tu contraseña de ponitero"
+content_path = "./supabase/templates/recovery.html"

@@ -179,6 +179,14 @@ En el navegador de localhost se verificaron el filtro, el acceso a una solicitud
 
 **Conflictos de restauración verificados en el navegador local.** El Superadministrador intentó restaurar dos negocios de prueba desde el historial. El primer intento mostró **El titular ya tiene otro negocio vigente** y el segundo **Ya hay un negocio vigente con ese nombre**. Ambos registros siguieron en **Historial de negocios eliminados** en la sesión original y después de recargar y volver a iniciar sesión.
 
+### Recuperación de contraseña
+
+En el inicio de sesión, **¿Olvidaste tu contraseña?** solicita el correo a Supabase Auth y muestra una respuesta neutral. El correo abre la pantalla de restablecimiento. El comprobante viaja en el fragmento del enlace, se retira de la barra de direcciones al cargar el formulario y se verifica únicamente al confirmar la nueva contraseña. La API actualiza la cuenta original.
+
+En localhost se comprobó la solicitud en el navegador y la apertura del formulario desde el enlace de Mailpit. Con cuentas sintéticas, la API aceptó la contraseña nueva, rechazó la anterior y conservó el negocio y rol de la cuenta. Los enlaces vencidos o reutilizados se rechazaron. Una dirección que no existe recibió la misma respuesta y Mailpit no registró un envío para ella. La compilación pasó con Node.js 22.
+
+Para habilitar el correo en producción, configurar la URL del sitio y el servicio SMTP de Supabase Auth, y publicar la [plantilla de recuperación](../supabase/templates/recovery.html) en la configuración de correo del proyecto hospedado. La plantilla y el envío se verificaron en el entorno local.
+
 ## Pendientes funcionales
 
 - **Cobranza.** Están disponibles la previsualización, reversión y anulación con historial. En Supabase local se verificaron la reversión de aplicaciones por viaje y de flete agrupado, devolución de adelanto, corrección de depósito, aplicaciones y devoluciones de créditos de cliente y excedentes de productor, restauración del ajuste, anulación y reemisión del documento, bloqueo por dependencias, doble reversión y negocio ajeno. También se comprobó que previsualizar deja los saldos guardados intactos. La API en localhost mostró el historial a Administración y rechazó la reversión desde otro negocio con HTTP 404. La compilación pasó con Node.js 22. Las pruebas de saldos revirtieron sus datos temporales.

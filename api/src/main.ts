@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException,
-  Delete, Get, Headers, HttpCode, Module, NotFoundException, Param, Patch, Post, Query as ParamQuery, StreamableFile, UnauthorizedException,
+  Delete, Get, Headers, HttpCode, Logger, Module, NotFoundException, Param, Patch, Post, Query as ParamQuery, StreamableFile, UnauthorizedException,
 } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { NestFactory } from '@nestjs/core';
@@ -35,6 +35,12 @@ type Query = postgres.Sql | postgres.TransactionSql;
 const uuid = z.uuid();
 const email = z.email().max(254);
 const credentials = z.object({ email, password: z.string().min(8).max(72) });
+const solicitudRecuperacion = z.object({ email });
+const cambioConRecuperacion = z.object({
+  tokenHash: z.string().regex(/^[a-zA-Z0-9_-]{20,256}$/),
+  password: credentials.shape.password.refine(value => Buffer.byteLength(value, 'utf8') <= 72,
+    'La contraseña supera la longitud máxima permitida.'),
+});
 const registroCuenta = credentials.extend({
   nombre: z.string().trim().min(2).max(150),
   alias: z.string().trim().min(1).max(80),
@@ -174,6 +180,34 @@ class CampoController {
     const { data, error } = await auth().signInWithPassword({ email, password });
     if (error || !data.session) throw new UnauthorizedException('Correo o contraseña incorrectos.');
     return { accessToken: data.session.access_token };
+  }
+
+  @Post('auth/password-recovery')
+  @HttpCode(200)
+  @input(solicitudRecuperacion)
+  async solicitarRecuperacion(@Body() body: unknown) {
+    const datos = parse(solicitudRecuperacion, body);
+    const { error } = await auth().resetPasswordForEmail(datos.email);
+    if (error && error.status !== 429) {
+      Logger.warn('Supabase Auth no pudo procesar una solicitud de recuperación.', CampoController.name);
+    }
+    return { message: 'Si existe una cuenta con ese correo, recibirás un enlace para restablecer tu contraseña.' };
+  }
+
+  @Post('auth/password-recovery/confirm')
+  @HttpCode(200)
+  @input(cambioConRecuperacion)
+  async confirmarRecuperacion(@Body() body: unknown) {
+    const { tokenHash, password } = parse(cambioConRecuperacion, body);
+    const cliente = auth();
+    const { data, error } = await cliente.verifyOtp({ token_hash: tokenHash, type: 'recovery' });
+    if (error || !data.session) throw new BadRequestException('El enlace venció, ya se usó o no es válido. Solicita uno nuevo.');
+    const cambio = await cliente.updateUser({ password });
+    await cliente.signOut({ scope: 'local' });
+    if (cambio.error) throw new BadRequestException(cambio.error.code === 'same_password'
+      ? 'Elige una contraseña distinta a la anterior. Solicita un enlace nuevo para continuar.'
+      : 'No se pudo actualizar la contraseña. Solicita un enlace nuevo para intentarlo.');
+    return { message: 'Contraseña actualizada. Ya puedes iniciar sesión.' };
   }
 
   @Get('me')

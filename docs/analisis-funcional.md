@@ -43,6 +43,8 @@ El **viaje** concentra los ingresos, costos, documentos y pagos de una entrega. 
 
 En **Empleados**, **Solicitudes pendientes de crear cuenta** muestra las solicitudes del negocio con nombre, alias, correo, fecha y rol solicitado. Los revisores autorizados pueden aprobar una cuenta con correo confirmado o rechazarla con motivo. La aprobación crea una sola membresía y la cuenta puede consultar su resolución. Las solicitudes se resuelven en una transacción que conserva el actor, la fecha y el motivo cuando corresponda.
 
+**¿Olvidaste tu contraseña?** En inicio de sesión, solicitar el correo de la cuenta y mostrar el mismo mensaje de recepción exista o no la cuenta. Supabase Auth envía un enlace temporal de un solo uso que abre **Restablecer contraseña** en ponitero. La persona captura y confirma su nueva contraseña. La API verifica el comprobante al guardar y pide solicitar otro enlace si venció o ya se usó. Después del cambio, la persona vuelve a iniciar sesión con la misma cuenta y conserva sus negocios, roles y solicitudes. El cambio de contraseña respeta el estado de cada negocio y sus permisos.
+
 ### Negocios y permisos
 
 Cada negocio se registra de forma independiente y queda pendiente de aprobación del superadministrador, incluido el negocio inicial. El superadministrador puede aprobar, suspender o reactivar negocios y acceder a cualquier negocio sin autorización previa para dar soporte y gestionarlo con las facultades del Dueño. El historial de sus acciones queda disponible exclusivamente para el superadministrador.

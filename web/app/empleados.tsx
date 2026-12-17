@@ -39,8 +39,15 @@ export function Empleados({ nombre, consultar, volver }: {
     cargar(1).then(resultado => { if (vigente) setPagina(resultado); }).catch(causa => {
       if (vigente) setError(causa.message);
     });
+    if (window.location.hash === '#solicitudes-de-cuenta') {
+      consultar<Solicitud[]>('/solicitudes').then(resultado => {
+        if (vigente) setSolicitudes(resultado);
+      }).catch(causa => {
+        if (vigente) setError(causa.message);
+      });
+    }
     return () => { vigente = false; };
-  }, [cargar]);
+  }, [cargar, consultar]);
 
   function abrir(accion: Modal) {
     setErrorModal('');

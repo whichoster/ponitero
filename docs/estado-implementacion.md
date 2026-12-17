@@ -161,6 +161,12 @@ En localhost se verificaron una captura de Estibador con peso provisional, el re
 
 **Precarga con varios tickets verificada en navegador local.** Como Estibador asignado al viaje de prueba, al cambiar entre dos folios el formulario mostró únicamente los gastos guardados del folio seleccionado. El primero conservó Corte por $9,450.00, Estiba por $2,150.00 y Canastos por $210.00. El segundo tenía Corte por $3,200.00. En ese folio se agregaron Estiba por $800.00 (8,000 kg provisionales a $100.00/t) y Canastos por $75.00 (3 a $25.00). Al cambiar de folio y regresar, cada tabla conservó sus propios importes. El segundo mostró una sola fila por concepto, y Corte, Estiba y Canastos ya no se ofrecían para recaptura. Los registros de prueba quedaron en Supabase local.
 
+### Gestión global de negocios
+
+**Administración general → Gestión de negocios** lista para el Superadministrador los negocios pendientes y aprobados, con titular, fecha y acceso a sus solicitudes de cuenta pendientes. El filtro distingue ambos estados. La aprobación desde la tabla exige motivo y conserva el historial privado de plataforma. Se reutiliza el cambio de estado existente de NestJS y se consulta el estado actualizado si la aprobación ya fue resuelta.
+
+En el navegador de localhost se verificaron el filtro, el acceso a una solicitud desde el conteo y la aprobación concurrente de un negocio de prueba con dos cuentas de Superadministración. Ambas sesiones mostraron el negocio aprobado, una recibió el aviso de conflicto y Supabase local conservó una sola transición auditada. Dueño y Administración no vieron la tabla. La API devolvió HTTP 403 al consultar la gestión global y al intentar aprobar con cuentas de Dueño, Administración, Encargado y otro negocio. El negocio y las cuentas adicionales de prueba quedaron en Supabase local.
+
 ## Pendientes funcionales
 
 - **Cobranza.** Están disponibles la previsualización, reversión y anulación con historial. En Supabase local se verificaron la reversión de aplicaciones por viaje y de flete agrupado, devolución de adelanto, corrección de depósito, aplicaciones y devoluciones de créditos de cliente y excedentes de productor, restauración del ajuste, anulación y reemisión del documento, bloqueo por dependencias, doble reversión y negocio ajeno. También se comprobó que previsualizar deja los saldos guardados intactos. La API en localhost mostró el historial a Administración y rechazó la reversión desde otro negocio con HTTP 404. La compilación pasó con Node.js 22. Las pruebas de saldos revirtieron sus datos temporales.

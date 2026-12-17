@@ -258,6 +258,22 @@ class CampoController {
     });
   }
 
+  @Get('platform/businesses')
+  @ApiBearerAuth()
+  async negociosPlataforma(@Headers('authorization') header: string) {
+    const user = await actor(header);
+    return db.begin(async sql => {
+      if (!await isSuper(sql, user.id)) throw new ForbiddenException('Solo el superadministrador puede consultar la gestión de negocios.');
+      return sql`select b.id,b.name,b.status,u.email titular,
+        (b.created_at at time zone 'America/Mexico_City')::date::text fecha,
+        (select count(*)::int from campo.solicitudes_acceso s
+          where s.negocio=b.id and s.estado='pendiente') solicitudes
+        from campo.businesses b left join auth.users u on u.id=b.owner_id
+        where b.deleted_at is null and b.status in ('pendiente','aprobado')
+        order by case when b.status='pendiente' then 0 else 1 end,b.created_at desc,b.id`;
+    });
+  }
+
   @Patch('businesses/:id/status')
   @ApiBearerAuth()
   @input(statusInput)

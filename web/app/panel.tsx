@@ -3,6 +3,7 @@
 import { CancelarViaje, SolicitudesCancelacion, Traslados } from './gestion-viaje';
 import { Catalogos, Evidencias, ExpedienteFiscal, ReporteNegocio, type FichaOperativa } from './gestion-negocio';
 import { TablaRegistros } from './tabla-registros';
+import { NegociosPlataforma, type NegocioPlataforma } from './negocios-plataforma';
 
 import { usePathname, useRouter } from 'next/navigation';
 import { AvisosGastos, type Aviso } from './avisos-gastos';
@@ -47,7 +48,7 @@ async function request<T>(path: string, token = '', method = 'GET', body?: objec
   });
   const data = await response.json();
   if (!response.ok) {
-    throw Object.assign(new Error(data.message ?? 'No se pudo completar la operación.'), { data });
+    throw Object.assign(new Error(data.message ?? 'No se pudo completar la operación.'), { data, status: response.status });
   }
   return data as T;
 }
@@ -201,6 +202,21 @@ export default function Panel() {
       setViaje(null);
     }
     setNotice('Cambios guardados.');
+  }
+
+  const cargarNegociosPlataforma = useCallback(() =>
+    request<NegocioPlataforma[]>('/platform/businesses', token, 'GET', undefined, 'no-store'), [token]);
+
+  async function aprobarNegocioPlataforma(id: string, motivo: string) {
+    let conflicto = false;
+    try {
+      await request('/businesses/' + id + '/status', token, 'PATCH', { status: 'aprobado', reason: motivo });
+    } catch (error) {
+      if (!(error instanceof Error && 'status' in error && error.status === 409)) throw error;
+      conflicto = true;
+    }
+    setProfile(await request<Profile>('/me', token, 'GET', undefined, 'no-store'));
+    return conflicto;
   }
 
   function cambiarApartado(valor: Apartado, seleccionar = '') {
@@ -432,6 +448,13 @@ export default function Panel() {
               onClick={() => { if (apartado !== item.id) cambiarApartado(item.id); }}>{item.etiqueta}</button>)}
           </nav>}
         </aside>
+        {profile.superAdmin && !business && <NegociosPlataforma cargar={cargarNegociosPlataforma}
+          aprobar={aprobarNegocioPlataforma} abrir={id => void run(async () => {
+            const item = profile.businesses.find(negocio => negocio.id === id);
+            if (!item) return;
+            await select(item);
+            guardarRuta(item.id);
+          })} />}
         {business && <section className="panel">
           <div className="encabezado-negocio">
             <Volver etiqueta="Volver a negocios" disabled={busy} onClick={() => {

@@ -193,7 +193,7 @@ class CampoController {
       canRegisterBusiness: !superAdmin && !rows.some(item => ['administrador','dueno'].includes(item.role)),
       businesses: rows.map(item => ({
         ...item,
-        canDelete: superAdmin || ['administrador','dueno'].includes(item.role),
+        canDelete: superAdmin || item.role === 'dueno',
         canOpen: superAdmin || item.status === 'aprobado',
         nextStatus: superAdmin ? (item.status === 'aprobado' ? 'suspendido' : 'aprobado') : null,
       })),
@@ -251,7 +251,10 @@ class CampoController {
     const businessId = parse(uuid, id);
     const { reason } = parse(deletionInput, body);
     return db.begin(async sql => {
-      await access(sql, businessId, user.id, 'exclusive');
+      const { role } = await access(sql, businessId, user.id, 'exclusive');
+      if (role !== 'dueno' && role !== 'superadministrador') {
+        throw new ForbiddenException('Solo el Dueño del negocio o el Superadministrador puede eliminarlo.');
+      }
       await sql`update campo.businesses set deleted_at=now() where id=${businessId}`;
       await audit(sql, businessId, user.id, 'eliminacion_negocio', { reason });
       return { ok: true };

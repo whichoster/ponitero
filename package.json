@@ -13,7 +13,8 @@
     "build": "npm run build -w api && npm run build -w web",
     "db:start": "supabase start",
     "db:configure": "node scripts/configure.mjs",
-    "demo": "node --env-file=api/.env scripts/demo.mjs"
+    "demo": "node --env-file=api/.env scripts/demo.mjs",
+    "validar:historias": "npm run build -w api && node --env-file=api/.env scripts/validar-historias.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.2.0",

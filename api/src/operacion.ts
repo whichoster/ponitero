@@ -101,7 +101,7 @@ export const operacion = z.discriminatedUnion('accion', [
 export async function expediente(sql: Sql, viaje: string, incluirTarifas = true) {
   const [resumen] = await sql`
     with base as (
-      select t.customer, t.acuerdos, nullif(t.apertura->>'kg','') kg_previstos, t.acuerdos->>'fecha' fecha_viaje,
+      select t.reference folio_viaje, t.customer, t.acuerdos, nullif(t.apertura->>'kg','') kg_previstos, t.acuerdos->>'fecha' fecha_viaje,
         'C-' || case when t.consecutivo_compra<10 then '0' else '' end || t.consecutivo_compra folio_compra, t.cerrado_en, t.reasignado_en, t.cancelado_en,t.revision_cancelacion, case when f.confirmado_en is not null then f.kg end kg_ticket,
         case when r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en then r.kg_correo end kg_correo,
         case when r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en then r.venta end venta,
@@ -147,7 +147,9 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
         flete_chofer-abonos_chofer saldo_chofer
       from calculo
     )
-    select *, (select e.kg-kg_ticket from campo.remisiones_entrega e where e.viaje=${viaje}
+    select *, case when saldo_chofer is not null then greatest(saldo_chofer,0) end por_pagar_chofer,
+      case when saldo_chofer is not null then greatest(-saldo_chofer,0) end por_recuperar_chofer,
+      (select e.kg-kg_ticket from campo.remisiones_entrega e where e.viaje=${viaje}
       and e.datos_salida is not null) diferencia_salida_planta,
       (select sum(por_pagar) from campo.saldos_productor where viaje=${viaje}) saldo_productor_documentado,
       (select saldo from campo.saldos_linea_cobro where viaje=${viaje} and concepto='producto') saldo_producto,
@@ -317,10 +319,14 @@ export async function registrarOperacion(
           select coalesce(sum(kg),0) kg,coalesce(sum(round(kg*tarifa/1000,2)),0) costo,coalesce(sum(gastos),0) gastos
           from jsonb_to_recordset(${sql.json(datos.partidas)}::jsonb) as p(kg numeric,tarifa numeric,gastos numeric)
         ), registradas as (
-          select coalesce(sum(kg),0) kg,coalesce(sum(importe),0) costo from campo.compras where cancelada_en is null and viaje=${viaje}
+          select coalesce(sum(kg),0) kg,coalesce(sum(coalesce(importe,importe_estimado)),0) costo,
+            count(*) filter(where importe is null and importe_estimado is not null)::int con_sugerido,
+            min(folio) filter(where importe is null and importe_estimado is null) sin_precio
+          from campo.compras where cancelada_en is null and viaje=${viaje}
         ), carga as (
           select ${datos.kg}::numeric objetivo,registradas.kg comprometidos,partidas.kg propuestos,
             registradas.costo costo_comprometido,partidas.costo costo_propuesto,
+            registradas.con_sugerido,registradas.sin_precio,
             ${datos.gastos}::numeric+partidas.gastos otros_gastos,
             (registradas.kg+partidas.kg)*(1-${datos.merma}::numeric/100) kg_recibidos
           from partidas cross join registradas
@@ -339,6 +345,9 @@ export async function registrarOperacion(
           round(100*(venta+flete_cliente-costo_total-reserva)/nullif(venta+flete_cliente,0),2) margen,
           (comprometidos+propuestos=objetivo) carga_completa
         from costos`;
+      if (resultado.sin_precio) {
+        throw new BadRequestException(`El ticket ${resultado.sin_precio} no tiene precio sugerido. Aprueba su precio de compra para estimar el costo.`);
+      }
       if (datos.accion === 'simularCompra') return { resultado, existente: true };
       if (!resultado.carga_completa) throw new BadRequestException('Las compras registradas y propuestas deben completar la carga prevista.');
       const escenario = { partidas: datos.partidas, resultado };

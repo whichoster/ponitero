@@ -983,7 +983,9 @@ class CampoController {
       const saldos=revision.revision_cancelacion && role!=='estibador' && actual.acuerdos ? await expediente(sql,viaje,false) : null;
       const documentos=saldos ? await sql`select folio,por_pagar from campo.saldos_productor where viaje=${viaje}
         order by folio` : [];
-      const saldosRevision=saldos ? { saldoChofer:saldos.resumen.saldo_chofer,saldoProducto:saldos.resumen.saldo_producto,
+      const saldosRevision=saldos ? { saldoChofer:saldos.resumen.saldo_chofer,
+        porPagarChofer:saldos.resumen.por_pagar_chofer,porRecuperarChofer:saldos.resumen.por_recuperar_chofer,
+        saldoProducto:saldos.resumen.saldo_producto,
         saldoFlete:saldos.resumen.saldo_flete,remision:saldos.entrega?.folio ?? null,documentos } : null;
       const respaldos=revision.revision_cancelacion==='ajuste_solicitado' && !esOperativo(role)
         ? await respaldosRevision(sql,viaje) : [];
@@ -1045,7 +1047,7 @@ class CampoController {
         permisos,
         sugerencias: result.sugerencias,
         gastos: permisos.revisarOperaciones ? result.gastos : gastosVisibles(result.gastos),
-        resumen: { folio_compra: result.resumen.folio_compra, kg_pendientes: result.resumen.kg_pendientes,
+        resumen: { folio_viaje: result.resumen.folio_viaje, folio_compra: result.resumen.folio_compra, kg_pendientes: result.resumen.kg_pendientes,
           kg_comprados: result.resumen.kg_comprados, kg_capturados: result.resumen.kg_capturados,
           kg_pendientes_confirmar: result.resumen.kg_pendientes_confirmar, acuerdos: Boolean(result.resumen.acuerdos), cerrado_en: result.resumen.cerrado_en, reasignado_en: result.resumen.reasignado_en, cancelado_en: result.resumen.cancelado_en },
         comprasCanceladas: result.comprasCanceladas,

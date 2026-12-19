@@ -20,26 +20,33 @@ export async function reporteNegocio(sql:postgres.TransactionSql,negocio:string,
         case when t.cancelado_en is not null then 'Cancelado' when t.reasignado_en is not null then 'Reasignado'
           when t.cerrado_en is not null then 'Cerrado' else 'Abierto' end estado,
         coalesce(c.kg,0) kg_comprados,coalesce(f.kg,0) kg_entregados,
-        case when f.kg=r.kg_correo and (r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en)
-          then coalesce(r.venta,0) else 0 end ventas,
+        coalesce(r.venta,0) ventas,
         coalesce(c.importe,0) compras,coalesce(g.importe,0)+coalesce(m.gasto,0) gastos,
         coalesce(round(f.kg*(t.acuerdos->>'fleteChofer')::numeric/1000,2),0) flete_chofer,
-        case when f.kg=r.kg_correo then coalesce(round(f.kg*(t.acuerdos->>'fleteCliente')::numeric/1000,2),0)
+        case when r.viaje is not null then coalesce(round(f.kg*(t.acuerdos->>'fleteCliente')::numeric/1000,2),0)
           else 0 end flete_cliente,
         coalesce(a.importe,0)+coalesce(m.abono,0) abonos,
-        coalesce(p.saldo,case when f.kg=r.kg_correo and (r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en) then r.venta end,0) saldo_producto,
-        coalesce(l.saldo,case when f.kg=r.kg_correo then round(f.kg*(t.acuerdos->>'fleteCliente')::numeric/1000,2) end,0) saldo_flete,
-        coalesce(sp.por_pagar,0)+greatest(coalesce(c.importe,0)-coalesce(sp.documentado,0),0) saldo_productor
+        coalesce(p.saldo,r.venta,0) saldo_producto,
+        coalesce(l.saldo,case when r.viaje is not null then round(f.kg*(t.acuerdos->>'fleteCliente')::numeric/1000,2) end,0) saldo_flete,
+        coalesce(sp.por_pagar,0)+coalesce(c.sin_documentar,0) saldo_productor
       from campo.trips t
       left join campo.tickets_fabrica f on f.viaje=t.id and f.confirmado_en is not null
-      left join campo.recepciones r on r.viaje=t.id
+      left join campo.recepciones r on r.viaje=t.id and r.kg_correo=f.kg
+        and (r.peso_validado_en is null or r.peso_validado_en=f.confirmado_en)
       left join campo.resumen_traslados_viaje m on m.viaje=t.id
       left join campo.saldos_linea_cobro p on p.viaje=t.id and p.concepto='producto'
       left join prorrateo_flete l on l.viaje=t.id
-      cross join lateral(select sum(kg) filter(where peso_confirmado_en is not null) kg,sum(importe) importe from campo.compras where viaje=t.id and cancelada_en is null)c
+      cross join lateral(
+        select sum(i.kg) filter(where i.peso_confirmado_en is not null) kg,sum(i.importe) importe,
+          sum(i.importe) filter(where not exists(
+            select 1 from campo.saldos_productor d where d.viaje=t.id and (d.ticket=i.id or
+              (d.ticket is null and d.datos->'tickets' @> jsonb_build_array(jsonb_build_object('id',i.id))))
+          )) sin_documentar
+        from campo.compras i where i.viaje=t.id and i.cancelada_en is null
+      )c
       cross join lateral(select sum(importe) importe from campo.gastos where viaje=t.id and estado='aprobado')g
       cross join lateral(select sum(importe) importe from campo.abonos_chofer where viaje=t.id)a
-      cross join lateral(select sum(por_pagar) por_pagar,sum(total) documentado from campo.saldos_productor where viaje=t.id)sp
+      cross join lateral(select sum(por_pagar) por_pagar from campo.saldos_productor where viaje=t.id)sp
       where t.business_id=${negocio} and t.cancelado_en is null
     )
     select folio,cliente,fecha::text,estado,kg_comprados,kg_entregados,ventas,compras,gastos,flete_chofer,flete_cliente,

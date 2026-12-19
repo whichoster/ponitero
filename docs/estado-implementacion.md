@@ -1,6 +1,40 @@
 # Estado de implementación
 
-El estado corresponde al código local al 7 de diciembre de 2026. La revisión comprende funcionalidades implementadas, pruebas realizadas y cambios definidos en el análisis funcional.
+**Revisión del 18 de diciembre de 2026.** Las [historias HU-01 a HU-24](historias-usuario.md) describen las decisiones del usuario. El [análisis funcional](analisis-funcional.md) contiene las fórmulas, los estados y los criterios de aceptación. Esta bitácora distingue los resultados de la revisión actual de la evidencia acumulada de entregas anteriores.
+
+## Verificación de historias y cálculos
+
+Se ejecutaron `npm run build` y `npm run validar:historias` con Node.js 22 y Supabase local con 28 migraciones aplicadas hasta `20261216000000`. La [prueba de integración](../scripts/validar-historias.mjs) usa el negocio de demostración A, genera identificadores temporales y revierte las filas al terminar. El script comprobó que no quedaron viajes de la corrida.
+
+| Historias y alcance probado | Resultado observado |
+|---|---|
+| HU-07 · Estimación | Las dos ofertas de diciembre dieron $135,630 de venta, $118,830 de costo, $1,695.38 de reserva, $15,104.62 de utilidad y 11.14 % de margen. El guardado incompleto se rechazó. Sin ingreso el margen quedó pendiente. |
+| HU-07 a HU-09 · Precio y peso | Al faltar precio aprobado, la simulación incorporó el estimado del ticket. Con dos precios aprobados y uno sugerido se proyectaron $92,840 y se mantuvieron $50,000 de compra aprobada. Sin ninguno de los dos precios, se rechazaron simulación y guardado. Se verificó la suma del reparto de reserva a centavos. |
+| HU-08 a HU-11 · Gastos | Se rechazó un neto incorrecto. El reintento recuperó el mismo ticket. Corte y Estiba automáticos quedaron pendientes. Sin peso confirmado se bloqueó su aprobación. Una partida duplicada revirtió la captura completa. Canastos y Escalera dieron $210 y $50. Una fila resuelta previamente impidió guardar el resto del lote. |
+| HU-12 y HU-14 · Documentación | Tres tickets de dos productores produjeron tres remisiones de compra. Se impidió emitir la del precio pendiente. La carga por variedad sumó 18,925 kg y $136,260. Un pago de $20,000 reintentado dejó $72,840 pendientes y mantuvo el costo. |
+| HU-15 a HU-17 · Planta y cierre | Se comprobaron 18,430 kg recibidos, merma de 495 kg (2.62 %), gastos de $2,623.50, flete de $18,430 y $4,000 por pagar al chofer. El cierre rechazó gastos pendientes y el descarte sin confirmar o con lista vencida. El descarte confirmado y la liquidación posterior conservaron $113,893.50 de costo y $12,352.00 de utilidad (9.78 %). |
+| HU-20, HU-21, HU-23 y HU-24 · Conciliación | El XML sintético de 18.43 TNE y $124,667.43 arrojó diferencias de 0 kg y $0.00. Registrar el depósito conservó el saldo. Aplicarlo lo dejó en cero. La vista previa mantuvo ese cero y revertir restableció $124,667.43 por cobrar. |
+| HU-12, HU-15, HU-16 y HU-24 · Límites | Una compra corregida de $50,000 a $45,000 conservó su documento original hasta reemplazo. Con otra de $50,000 sin remisión, el reporte mostró $95,000 de compras y $100,000 por pagar. El flete de $18,000 con adelanto de $20,000 dejó $0 por pagar y $2,000 por recuperar. Un cotejo vencido excluyó venta y flete del cliente del reporte. |
+| HU-20, HU-21 y HU-24 · Flete operativo | Dos viajes de $20,000 sumaron $40,000. Se rechazó asignar el adelanto por línea. Aplicar $10,000 al encabezado dejó $30,000. Con desglose sintético de $10,000 y $20,000 el depósito liquidó el documento y cada flete conservó su importe. La decisión fiscal sigue abierta. |
+
+**Alcance.** El guion prueba servicios de dominio y SQL. Para la salida calcula las variedades e inserta una copia de prueba que permite continuar hacia recepción. El XML es sintético. La prueba de lote reproduce una selección desactualizada en secuencia. Quedan fuera de este guion la emisión del PDF de entrega por HTTP, el recorrido en pantalla de cada rol, la concurrencia real y la validación fiscal del XML. En esta revisión se cotejaron además, con aritmética decimal, los cuatro pesajes de la guía de continuidad, el cuaderno de 21,730 kg y las remisiones 42 y 43.
+
+**HU-06 y HU-07 · Simulación parcial en navegador local.** El encabezado y Compras mostraron el folio de viaje `QA-NOTAS-1796241070170`, que coincidió con la respuesta de la API para el Dueño y el Encargado asignado. De 7,500 kg previstos se habían capturado y confirmado 7,187.500 kg. Quedaban 312.5 kg por capturar. Con 1 % de merma, la simulación mostró 7,115.625 kg estimados en planta, costo de $53,115.63, reserva de $640.41, pérdida de $2,523.54 y margen de −4.93 %. Se descartó la simulación sin guardar.
+
+**Permisos en localhost.** Se consultaron dos viajes por la API. El Dueño recibió el costo. El Encargado asignado pudo consultar los expedientes sin recibir el costo de compra ni el resultado del viaje. La cuenta administrativa de otro negocio recibió HTTP 404 en ambos. La [verificación de la precarga](#precarga-de-gastos-y-tickets-por-viaje-y-folio) documenta el recorrido en navegador.
+
+## Pendientes funcionales
+
+| Prioridad | Historias | Decisión o trabajo faltante |
+|---|---|---|
+| 1 | HU-09, HU-11, HU-17 | Acordar la salida para un precio de compra pendiente al cerrar. Hoy el cierre valida recepción y estado de gastos, pero la aprobación de precio exige viaje abierto. Definir también el tratamiento de gastos marcados por cambio de peso y propuestas de corrección pendientes. |
+| 2 | HU-20, HU-22, HU-24 | Acordar cómo mostrar una factura con una línea a favor y otra por cobrar después de un ajuste. El reporte suma las líneas positivas y Cobranza conserva el neto documental. Evitar inferir aplicaciones entre viajes. |
+| 3 | HU-16 | La separación del saldo del chofer ya está disponible. Falta registrar devoluciones o aplicaciones de excedentes a otro viaje del mismo chofer. El traslado por cancelación es una operación distinta. |
+| 4 | HU-15 | Mostrar la fuente más reciente entre estimación y nota al iniciar la confirmación del precio, el importe previo y el respaldo del cambio. La edición de una recepción conserva su precio registrado. |
+| 5 | HU-03, HU-11 | Definir si se necesitan vistas por rol, nombres de rol personalizables y una bandeja de gastos de varios viajes. La revisión actual opera dentro de un viaje. |
+| En espera del contador | HU-20, HU-21 | Confirmar [documento, emisor, Carta Porte, adelanto y depósito del flete](analisis-funcional.md#flete-por-cobrar-de-dos-viajes--pendiente-de-confirmación-con-el-contador). El ejemplo operativo de dos viajes no establece reglas fiscales. |
+
+Las pruebas de esta revisión cubren los casos señalados. Las demás verificaciones de navegador y permisos se conservan abajo con su alcance original.
 
 ## Disponible
 
@@ -12,10 +46,10 @@ El estado corresponde al código local al 7 de diciembre de 2026. La revisión c
 - Asignación de vehículo por administración o por un encargado del viaje. Las placas identifican al vehículo y se pueden reutilizar cuando termina el viaje anterior. El panel tiene **Solicitar viaje** en el encabezado y flechas de regreso.
 - **Planear la compra** compara ofertas de uno o varios productores por utilidad y margen después de la reserva del 1.25%. Precarga la carga y la merma sugerida para mayo o diciembre, incorpora el costo y peso de los tickets guardados y conserva versiones al guardar. La primera estimación sigue siendo la base de la reserva sugerida por productor.
 - **Modificar estimación** precarga la última versión y conserva las anteriores. El expediente reúne las capturas del viaje y aplica los permisos de consulta por rol.
-- Tickets de origen de finca, productor o báscula, remisiones agrupadas por productor, remisión de entrega y cotejo del ticket de fábrica con el correo de recepción.
-- **Comprar a productores** agrupa los tickets por productor y muestra el Folio de compra y los kilos comprados y pendientes. El folio de la remisión de compra usa el consecutivo del viaje y el sufijo del productor, por ejemplo `C-08-1`. Administración puede corregir el ticket de un viaje abierto con motivo e historial. Los gastos vinculados a un peso corregido quedan señalados para revisión. En las altas, seleccionar una finca vinculada a un productor activo del negocio. El productor se muestra para consulta y los tickets históricos conservan sus datos.
+- Tickets de báscula de origen, remisión de compra y saldo individual por ticket, remisión estimada de entrega y cotejo del ticket de fábrica con el correo de recepción.
+- **Comprar a productores** agrupa para consulta los tickets por productor. El folio del viaje es `trips.reference`. Las nuevas remisiones de compra llevan el Folio de compra de cada ticket. El consecutivo con sufijo de productor, como `C-08-1`, identifica documentos agrupados históricos. Administración y Dueño pueden corregir un ticket abierto con motivo y conservar el historial. Los gastos vinculados a un peso corregido quedan señalados para revisión. En las altas, la finca identifica al productor activo del negocio.
 - Administración puede emitir la remisión estimada antes del pesaje en planta con los pesos de origen confirmados, incluso si hay precios de compra pendientes. El expediente muestra el folio `C-` principal de la carga, los tickets incluidos, las variedades, los kilos y el importe estimado. El comprobante de planta se guarda con `F-`. Conserva las remisiones anteriores como históricas. Para las remisiones estimadas, la captura de báscula valida bruto, tara y descuentos, requiere confirmar el neto y usa ese peso y el precio definitivo para calcular el importe de venta.
-- Captura y aprobación de gastos, abonos al chofer, cierre operativo y cálculo de costo, merma y rentabilidad.
+- Captura y revisión de gastos, abonos al chofer, cierre operativo y cálculo de costo, merma y rentabilidad. El saldo del chofer distingue por pagar y por recuperar en los apartados del viaje y la revisión de cancelación.
 - **Gastos y chofer → Capturar gasto** concentra los gastos generales y los vinculados a un **Folio de compra**. El formulario muestra los kilos, precarga las tarifas sugeridas de Corte y Estiba y permite agregar conceptos por unidad. **Canastos** precarga la cantidad del vehículo cuando existe. La API calcula los importes y registra toda la captura en una transacción. La tabla muestra la asociación de cada gasto.
 
 - Catálogo de tarifas de gasto por viaje, finca o productor. En un ticket, la API sugiere la tarifa por concepto y calcula el importe con el peso vigente.
@@ -28,7 +62,9 @@ El estado corresponde al código local al 7 de diciembre de 2026. La revisión c
 
 - **Empleados** incluye solicitudes de cuenta por negocio, aprobación con correo confirmado, rechazo con motivo, alta de Estibador, edición de permisos operativos y transferencia de titularidad por el superadministrador. **Agregar ticket de productor o de báscula** se abre desde Compras para quienes tienen permiso.
 
-## Verificación
+## Verificaciones de entregas anteriores
+
+La evidencia conserva el comportamiento y los datos de cada versión. Las referencias al tope conservador o a folios agrupados describen pruebas históricas. Para la operación actual se usan el [simulador de ofertas](analisis-funcional.md#simulación-de-ofertas) y las remisiones individuales.
 
 En la primera versión local se verificaron Supabase en el Mac, autenticación, aislamiento entre negocios y captura por un encargado asignado. Las pruebas operativas comprobaron el tope conservador de $3,032.50 por tonelada, la reserva de $750 y $500 por productor y el saldo de $12,000 sobre un flete de $20,000 con $8,000 de adelanto.
 
@@ -64,7 +100,7 @@ En Supabase local se comprobaron la aprobación concurrente con una sola resoluc
 
 ### Folio de compra único por negocio
 
-La captura y la corrección usan **Folio de compra** con prefijo `C-`. PostgreSQL impide duplicar folios entre tickets activos del mismo negocio, incluso entre viajes. Cancelar un ticket libera su folio y conserva el registro cancelado en el historial. El folio de la remisión agrupada se identifica por separado.
+La captura y la corrección usan **Folio de compra** con prefijo `C-`. PostgreSQL impide duplicar folios entre tickets activos del mismo negocio, incluso entre viajes. Cancelar un ticket libera su folio y conserva el registro cancelado en el historial. Las remisiones individuales conservan el Folio de compra. Las agrupadas históricas mantienen su numeración.
 
 En Supabase local, una prueba revertida comprobó el prefijo, el rechazo de duplicados en el mismo viaje y entre viajes, la edición del ticket original y el uso del mismo folio en otro negocio. Supabase local tenía cuatro grupos duplicados, todos en viajes de prueba de Piñas del Sur (`QA-A1`, `QA-A2`, `QA-B` y `T-1`). Se conservó el folio de la primera ejecución y se añadió la referencia del viaje al folio de siete copias de prueba en `QA-00057-1796103819567`, `QA-00057-1796103865133` y `PRUEBA-TARIFA-1795826810745`. Se conservaron los identificadores y el gasto asociado al último viaje. La migración se aplicó en Supabase local.
 
@@ -127,7 +163,7 @@ La compilación completa pasó con Node.js 22. En Supabase local se verificó la
 
 - Corte y Estiba admiten un borrador por concepto, viaje y cuenta. Al seleccionar el **Folio de compra**, el borrador muestra el importe estimado, se convierte en gasto pendiente de revisión y sale de la lista de borradores.
 - Administración y el Dueño pueden proponer una corrección y resolverla con motivo. El gasto conserva su importe vigente hasta que se apruebe la propuesta. Si existe otro revisor autorizado, la aprobación corresponde a otra persona.
-- **Entrega y cierre** muestra los cinco pesos del viaje por fuente. El expediente fiscal compara los kilos del CFDI de ingreso con los tickets confirmados de planta de las facturas vinculadas. Reconoce kilos y toneladas métricas. Si el XML no permite obtener el peso completo, el cotejo queda pendiente.
+- **Entrega y cierre** muestra los pesos del viaje por fuente. El expediente fiscal compara los kilos del CFDI de ingreso con los tickets confirmados de planta de las facturas vinculadas. Reconoce kilos y toneladas métricas. Si el XML no permite obtener el peso completo, el cotejo queda pendiente.
 
 Se aplicó la migración en Supabase local y pasó la compilación con Node.js 22. En una transacción revertida se verificó que el borrador se mantiene fuera de los gastos, que otra cuenta no puede aplicarlo, que al convertirlo se calcula Corte por peso, que la corrección mantiene el importe hasta aprobarse y que el CFDI distingue coincidencia de una diferencia de 5 kg.
 
@@ -189,11 +225,11 @@ Para habilitar el correo en producción, configurar la URL del sitio y el servic
 
 ### Corte y Estiba al guardar el ticket de origen
 
-Ponitero genera los gastos pendientes de Corte y Estiba con el neto del ticket y las tarifas guardadas. Prioriza viaje, finca y productor. La captura registra el origen automático y deja el beneficiario por asignar. La aprobación exige confirmar el peso y contar con beneficiario. Un borrador puede completar el gasto automático pendiente del mismo concepto.
+ponitero genera los gastos pendientes de Corte y Estiba con el neto del ticket y las tarifas guardadas. Prioriza viaje, finca y productor. La captura registra el origen automático y deja el beneficiario por asignar. La aprobación exige confirmar el peso y contar con beneficiario. Un borrador puede completar el gasto automático pendiente del mismo concepto.
 
 En Supabase local se aplicó la migración del beneficiario de gastos automáticos. Por API se verificaron la precedencia de tarifas, el peso neto con bruto, tara y descuentos, la captura sin tarifa, el reintento sin duplicados, la integración con el borrador, los permisos y los bloqueos de aprobación por peso provisional o beneficiario faltante. Con 22,000 kg, Corte a $450.00/t quedó en $9,900.00 y Estiba a $100.00/t quedó en $2,200.00. En el navegador, como Estibador, ambos importes aparecieron pendientes en **Gastos y chofer**. En otra captura de prueba se confirmó el peso, se completaron los beneficiarios y se aprobaron los gastos por $12,100.00 en total.
 
-## Pendientes funcionales
+## Validaciones de Cobranza y del expediente
 
 - **Cobranza.** Están disponibles la previsualización, reversión y anulación con historial. En Supabase local se verificaron la reversión de aplicaciones por viaje y de flete agrupado, devolución de adelanto, corrección de depósito, aplicaciones y devoluciones de créditos de cliente y excedentes de productor, restauración del ajuste, anulación y reemisión del documento, bloqueo por dependencias, doble reversión y negocio ajeno. También se comprobó que previsualizar deja los saldos guardados intactos. La API en localhost mostró el historial a Administración y rechazó la reversión desde otro negocio con HTTP 404. La compilación pasó con Node.js 22. Las pruebas de saldos revirtieron sus datos temporales.
 
@@ -273,4 +309,12 @@ Consulta las reglas y los criterios de aceptación en el [análisis funcional](a
 
 ### Precarga de gastos y tickets por viaje y folio
 
-En localhost, Administración cambió entre dos folios de un mismo viaje y verificó los gastos guardados de cada uno. Los canastos mostraron 7 × $30.00 en el primer folio y 3 × $25.00 en el segundo. Una partida adicional sin guardar dejó de mostrarse al cambiar de folio. Al reabrir un borrador de Corte se recuperaron la fecha del 10 de diciembre, el beneficiario registrado y la tarifa de $124.50/t. Al recargar y volver a iniciar sesión se recuperaron el folio y los pesos bruto, tara y neto del borrador de origen. Pasó la compilación con Node.js 22. La corrección del ticket de fábrica quedó comprobada por compilación.
+En localhost, Administración cambió entre dos folios de un mismo viaje y verificó los gastos guardados de cada uno. Los canastos mostraron 7 × $30.00 en el primer folio y 3 × $25.00 en el segundo. Una partida adicional sin guardar dejó de mostrarse al cambiar de folio. Al reabrir un borrador de Corte se recuperaron la fecha del 10 de diciembre, el beneficiario registrado y la tarifa de $124.50/t. Al recargar y volver a iniciar sesión se recuperaron el folio y los pesos bruto, tara y neto del borrador de origen. Pasó la compilación con Node.js 22.
+
+**HU-06 y HU-15 · Navegador local, 18 de diciembre de 2026.** En un viaje abierto de demostración con pesaje histórico, el Dueño abrió **Entrega y cierre → Corregir ticket de fábrica**. Coincidieron los valores de la API, la base y el formulario, incluido el descuento vacío. Se preservó el folio original de ese documento anterior a la normalización `F-`. Se comprobó la lectura sin guardar correcciones.
+
+| Folio guardado | Fecha | Bruto | Tara | Descuentos | Neto |
+|---|---|---:|---:|---|---:|
+| `QA-PLANTA-1796241070170` | 2026-06-16 | 16,000 kg | 8,500 kg | Sin dato | 7,500 kg |
+
+**Gastos y chofer** mostró $7,500.00 por pagar y **Entrega y cierre** separó los renglones por pagar y por recuperar. Al abrir el mismo enlace con la cuenta de otro negocio, el navegador solo mostró la empresa propia, sin expediente ni saldos. La prueba de integración comprobó el prefijo `F-` en una captura nueva. Queda por verificar en navegador la precarga de un descuento distinto de cero.

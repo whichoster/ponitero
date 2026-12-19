@@ -50,6 +50,7 @@ const gastosOpcionales = [
   ['combustible propio', 'Combustible propio'], ['agua', 'Agua'], ['lonches', 'Lunch'], ['otro', 'Otros'],
 ];
 const pesos = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+const kilos = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 3 });
 
 type GastoAdicional = { id: number; concepto: string; cantidad: string; tarifaUnitaria: string };
 
@@ -326,10 +327,11 @@ type PartidaCompra = { productor: string; kg: string; tarifa: string; gastos: st
 type EscenarioGuardado = { partidas: PartidaCompra[]; resultado: Fila };
 
 function ResultadoCompra({ resultado }: { resultado: Fila }) {
-  return <span>{resultado.kg_recibidos} kg en fábrica · Costo {pesos.format(Number(resultado.costo_total))}
+  return <span>{kilos.format(Number(resultado.kg_recibidos))} kg en fábrica · Costo {pesos.format(Number(resultado.costo_total))}
     {' · '}Reserva {pesos.format(Number(resultado.reserva))} · Utilidad {pesos.format(Number(resultado.utilidad))}
     {' · '}Margen {resultado.margen == null ? 'pendiente' : resultado.margen + ' %'}
-    {resultado.carga_completa !== 'true' && Number(resultado.kg_pendientes) > 0 && <> · {resultado.kg_pendientes} kg pendientes</>}
+    {Number(resultado.con_sugerido) > 0 && <> · {resultado.con_sugerido} {Number(resultado.con_sugerido) === 1 ? 'ticket' : 'tickets'} con precio sugerido</>}
+    {Number(resultado.kg_pendientes) > 0 && <> · {kilos.format(Number(resultado.kg_pendientes))} kg pendientes</>}
   </span>;
 }
 
@@ -698,7 +700,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
               <dt>{etiqueta}</dt><dd>{valor == null ? 'Pendiente' : pesos.format(Number(valor))}</dd>
             </div>)}
           </dl>
-          {resumen.kg_ticket && <p>Merma real {resumen.merma_kg} kg ({resumen.merma_pct ?? '—'} %).
+          {resumen.kg_ticket && <p>Merma real {resumen.merma_kg == null ? 'pendiente de confirmar en origen' : `${resumen.merma_kg} kg (${resumen.merma_pct} %)`}.
             {Number(resumen.merma_kg) < 0 && ' Revisa el peso recibido.'}
             {resumen.kg_correo == null && ' Falta el correo de recepción.'}
             {resumen.kg_correo != null && Number(resumen.kg_ticket) !== Number(resumen.kg_correo) && ' El peso del correo difiere del ticket.'}</p>}
@@ -714,7 +716,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
             { titulo:'Viaje',detalle:true },{ titulo:'Productor',detalle:true },{ titulo:'Finca',detalle:true },
             { titulo:'Variedad',detalle:true },{ titulo:'Kilos',numero:true },{ titulo:'Fecha de cancelación',detalle:true }]}
             filas={[...datos.compras,...(datos.comprasCanceladas ?? [])].map(ticket=>({ id:ticket.id!,celdas:[
-              ticket.folio,ticket.cancelada_en ? 'Cancelado' : 'Activo',aperturaViaje?.reference || resumen.folio_compra,
+              ticket.folio,ticket.cancelada_en ? 'Cancelado' : 'Activo',resumen.folio_viaje,
               ticket.productor,ticket.finca,ticket.variedad,ticket.kg,
               ticket.cancelada_en ? new Date(ticket.cancelada_en).toLocaleDateString('es-MX',{ timeZone:'America/Mexico_City' }) : null,
             ] }))} />
@@ -730,7 +732,7 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
           {administra && !cerrado && !reasignado && <PlanCompra key={datos.planes?.at(-1)?.id ?? 'inicial'} resumen={resumen} plan={datos.planes?.at(-1)}
             registrar={registrar} guardar={enviar} />}
 
-          <p>Folio del viaje {resumen.folio_compra} · {resumen.kg_capturados} kg capturados · {resumen.kg_comprados} kg confirmados
+          <p>Folio del viaje {resumen.folio_viaje} · {resumen.kg_capturados} kg capturados · {resumen.kg_comprados} kg confirmados
             · {resumen.kg_pendientes_confirmar} kg por confirmar
             {resumen.kg_pendientes != null && <> · {resumen.kg_pendientes} kg por capturar</>}
           </p>
@@ -810,7 +812,8 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
       <section className="seccion-viaje" hidden={seccion !== 'gastos'}>
         <h4>Gastos y chofer</h4>
           {datos.resumenGastos && <ResumenGastosViaje totales={datos.resumenGastos} />}
-          {administra && <p>Saldo del chofer {resumen.saldo_chofer == null ? 'pendiente' : pesos.format(Number(resumen.saldo_chofer))}</p>}
+          {administra && <p>Por pagar al chofer {resumen.por_pagar_chofer == null ? 'pendiente' : pesos.format(Number(resumen.por_pagar_chofer))}
+            {Number(resumen.por_recuperar_chofer)>0 && <> · Por recuperar del chofer {pesos.format(Number(resumen.por_recuperar_chofer))}</>}</p>}
         {resumen.acuerdos && !reasignado && (administra || !cerrado) && <>
           {administra && !cerrado && <details><summary>Tarifas sugeridas por ticket</summary>
             <TablaRegistros nombre="Tarifas sugeridas" compacta columnas={['Ámbito','Referencia','Concepto',{ titulo:'Tarifa por t',numero:true }]}
@@ -919,7 +922,8 @@ export function Operacion({ cargar, registrar, administra, encargados, asignado,
               ['Flete total del chofer',resumen.flete_chofer],
               [datos.compras.some(ticket=>ticket.tarifa == null) || resumen.flete_chofer == null ? 'Costo operativo conocido' : 'Costo operativo',resumen.costo],
               ['Saldo documentado de productores',resumen.saldo_productor_documentado],
-              ['Saldo del chofer',resumen.saldo_chofer],
+              ['Por pagar al chofer',resumen.por_pagar_chofer],
+              ['Por recuperar del chofer',resumen.por_recuperar_chofer],
               ['Saldo documentado por cobrar de producto',resumen.saldo_producto],
               ['Saldo documentado por cobrar de flete',resumen.saldo_flete],
             ].map(([concepto,valor])=>({id:concepto!,celdas:[concepto,valor == null ? 'Pendiente' : pesos.format(Number(valor))]}))} />

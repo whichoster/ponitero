@@ -1,6 +1,8 @@
 # ponitero
 
-Aplicación local de control de viajes de piña. Incluye registro y aprobación de negocios, roles, alta y asignación de viajes e historial. Las reglas de acceso viven en NestJS. Next.js consume la API. PostgreSQL, Auth y Storage se ejecutan con Supabase local.
+Aplicación de control de viajes de piña. El expediente conecta planeación, tickets de báscula, compras, gastos, remisiones, recepción, pagos y cobranza. NestJS aplica permisos y reglas con PostgreSQL. Next.js presenta los resultados. El entorno local utiliza Supabase.
+
+Para retomar el proyecto, empieza por las [historias de usuario](docs/historias-usuario.md), la [definición funcional y sus cálculos](docs/analisis-funcional.md) y la [guía de continuidad](docs/continuidad.md).
 
 ## Arrancar en Mac
 
@@ -27,22 +29,31 @@ Todas usan la contraseña `CampoDemo2026!` y se crean solo en la base local.
 | Cuenta | Acceso |
 |---|---|
 | `super@campo.test` | Administrar estados y consultar ambos negocios |
-| `admin.a@campo.test` | Administrar Piñas del Sur |
+| `admin.a@campo.test` | Dueño de Piñas del Sur |
 | `encargado.a@campo.test` | Consultar el viaje DEMO-A-1 |
-| `admin.b@campo.test` | Administrar Fruta de la Costa |
+| `admin.b@campo.test` | Dueño de Fruta de la Costa |
 | `encargado.b@campo.test` | Consultar el viaje DEMO-B-1 |
 
-Para probar el alta, registra un usuario nuevo y crea un negocio. Entra como superadministrador, aprueba el registro y habilita al administrador para gestionar encargados. Vuelve a entrar como administrador y agrega una cuenta registrada como encargado. Desde esa cuenta, selecciona el negocio y solicita un viaje. Entra como administrador para revisar y aprobar la solicitud. El viaje aparecerá entre las asignaciones del encargado.
+Para probar el alta, registra un negocio como titular y apruébalo como Superadministrador. El Dueño puede incorporar cuentas confirmadas. Un Encargado habilitado puede solicitar un viaje. Al aprobarse aparece entre los viajes que tiene asignados.
 
 ## Expediente del viaje
 
-Entra como administrador, registra un viaje con sus acuerdos de apertura y abre el expediente para guardar una estimación. Si un viaje anterior aún requiere datos, usa **Completar apertura**. Captura los tickets de finca, registra la remisión de entrega y compara el peso del ticket de fábrica con el peso del correo. Un encargado asignado puede capturar gastos. Administración revisa esos gastos, registra abonos al chofer y cierra la operación cuando los pesos coinciden y los gastos están aprobados.
+Entra como Dueño o Administración y registra el viaje. Si faltan datos de un viaje anterior, usa **Completar apertura**. Guarda una estimación, elige la finca y captura los tickets. Al confirmar los pesos se puede emitir la remisión estimada de entrega. Cada remisión de compra exige además el precio aprobado de su ticket. En planta, confirma el neto, coteja la recepción y registra el precio definitivo. Al cerrar, revisa los gastos y los saldos que siguen pendientes.
 
-Los importes se registran en MXN. Las tarifas se capturan por tonelada métrica y los pesos en kg. PostgreSQL calcula los importes con valores decimales y redondea los cargos a centavos. La distribución sugerida de la reserva usa la primera estimación y los kilos comprados a cada productor. La captura de tickets conserva la reserva pactada correspondiente a cada compra.
+Las tarifas por tonelada se aplican a kilos divididos entre 1,000. Canastos y Escalera usan cantidad por tarifa unitaria. PostgreSQL calcula en decimales y redondea los cargos a centavos de MXN. La primera estimación alimenta el reparto sugerido de la reserva comercial. Los pagos reducen saldos y conservan el costo pactado.
 
 En **Planear la compra** puedes comparar ofertas por utilidad y margen estimados después de la reserva. En el expediente, Administración puede configurar tarifas sugeridas de gasto por viaje, finca o productor. Desde el menú del negocio, **Exportar viajes** descarga sus expedientes en JSON.
 
-Consulta los apartados pendientes en el [estado de implementación](docs/estado-implementacion.md).
+## Comprobar los cambios
+
+Con las migraciones y el negocio de demostración A disponibles en Supabase local, ejecuta en la raíz las dos comprobaciones.
+
+```bash
+npm run validar:historias
+npm run build
+```
+
+La primera compila la API y ejecuta casos de integración con datos sintéticos en una transacción que se revierte. La segunda compila API y web. Para revisar la cobertura, consultar el [estado de implementación](docs/estado-implementacion.md).
 
 ## Documentación
 

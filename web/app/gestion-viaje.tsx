@@ -5,7 +5,9 @@ import { TablaRegistros } from './tabla-registros';
 import { fechaLocal } from './fecha-local';
 export type Consulta = <T>(ruta:string,datos?:object)=>Promise<T>;
 type Solicitud = { id:string; viaje:string; reference:string; estado:string; motivo:string; motivo_resolucion?:string };
-type Cancelacion = { role:string; solicita:boolean; abierto:boolean; revision?:string; saldosRevision?:{saldoChofer:string|null;saldoProducto:string|null;saldoFlete:string|null;remision?:string;documentos:{folio:string;por_pagar:string}[]}; solicitudes:Solicitud[];
+type Cancelacion = { role:string; solicita:boolean; abierto:boolean; revision?:string; saldosRevision?:{
+    porPagarChofer:string|null;porRecuperarChofer:string|null;saldoProducto:string|null;saldoFlete:string|null;
+    remision?:string;documentos:{folio:string;por_pagar:string}[]}; solicitudes:Solicitud[];
   respaldos:{id:string;etiqueta:string}[]; historial:{id:number;accion:string;fecha:string;motivo:string;email:string}[] };
 
 export function useConsulta<T>(consultar:Consulta,ruta:string,revision=0) {
@@ -62,7 +64,8 @@ export function CancelarViaje({ ruta,consultar,cancelar,cambio }: {
       {estado.saldosRevision && <>
         {estado.saldosRevision.remision && <p>Remisión de entrega {estado.saldosRevision.remision}</p>}
         <TablaRegistros nombre="Saldos por confirmar" compacta columnas={['Concepto',{titulo:'Saldo (MXN)',numero:true}]}
-          filas={[{ id:'chofer',celdas:['Por pagar al chofer',estado.saldosRevision.saldoChofer] },
+          filas={[{ id:'chofer',celdas:['Por pagar al chofer',estado.saldosRevision.porPagarChofer ?? 'Pendiente'] },
+            { id:'excedente-chofer',celdas:['Por recuperar del chofer',estado.saldosRevision.porRecuperarChofer ?? 'Pendiente'] },
             { id:'producto',celdas:['Por cobrar producto',estado.saldosRevision.saldoProducto] },
             { id:'flete',celdas:['Por cobrar flete',estado.saldosRevision.saldoFlete] },
             ...estado.saldosRevision.documentos.map(d=>({id:d.folio,celdas:['Compra '+d.folio,d.por_pagar]}))]} />

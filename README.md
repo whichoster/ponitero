@@ -4,9 +4,22 @@ Aplicación de control de viajes de piña. El expediente conecta planeación, ti
 
 Para retomar el proyecto, empieza por las [historias de usuario](docs/historias-usuario.md), la [definición funcional y sus cálculos](docs/analisis-funcional.md) y la [guía de continuidad](docs/continuidad.md).
 
-## Arrancar en Mac
+## Instalar o recuperar en otro equipo
 
-Abre Docker Desktop. Instala Node.js 22 o posterior con npm. Desde esta carpeta ejecuta:
+La [guía de infraestructura, despliegue y recuperación](docs/infraestructura-y-recuperacion.md) incluye los componentes, puertos, configuración, controles y solución de problemas. Para trasladar datos, empieza por el [respaldo en el equipo de origen](docs/infraestructura-y-recuperacion.md#respaldo-en-el-equipo-de-origen). En el equipo nuevo, restaura **antes de crear cuentas de demostración**.
+
+| Acción | Comando desde la raíz |
+|---|---|
+| Copiar los datos de ponitero y sus cuentas en el equipo actual | `npm run db:backup` |
+| Verificar la copia y el destino en modo de lectura | `npm run db:restore -- "$COPIA" --clave "$LLAVE"` |
+| Restaurar exclusivamente en un destino vacío | `npm run db:restore -- "$COPIA" --clave "$LLAVE" --aplicar` |
+| Compilar e iniciar en local | `npm run build` y después `npm run start:local` |
+
+Define `COPIA` y `LLAVE` con las rutas privadas indicadas en la [guía de traslado](docs/infraestructura-y-recuperacion.md#preparar-el-equipo). El respaldo cifrado se guarda en `~/Respaldos-ponitero/` y la llave en `~/.ponitero/claves/`. Conserva ambos por separado fuera de Git. Sin la llave la copia es irrecuperable.
+
+## Arranque de demostración
+
+Para una instalación de pruebas nueva, abre Docker Desktop e instala Node.js 22 o posterior con npm. Si usas nvm, ejecuta `nvm use` en la raíz para seleccionar la versión del proyecto. Después ejecuta los siguientes comandos.
 
 ```bash
 npm ci
@@ -16,7 +29,7 @@ npm run demo
 npm run dev
 ```
 
-Para aplicar migraciones nuevas a una instancia local que ya está en ejecución, usa `npm exec -- supabase migration up --local` desde la raíz.
+Para aplicar migraciones nuevas a una instancia local en ejecución, genera y verifica una copia primero. Después usa `npm run db:migrate`.
 
 Abre http://localhost:3000. La documentación de la API está en http://localhost:3001/docs. El comando de configuración crea `api/.env` una sola vez. Si el archivo ya existe y corresponde a tu instalación, continúa con el siguiente paso.
 

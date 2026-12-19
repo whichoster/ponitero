@@ -695,9 +695,15 @@ Conservar la numeración de viaje y los folios de documentos históricos. Las nu
 
 La migración incorpora **Reasignado** en viajes y **Pendiente de corrección** y **Cancelada** en solicitudes. El vínculo único con el origen evita duplicar la solicitud de reasignación. Mantener los estados, asignaciones e historiales al aplicar migraciones posteriores.
 
+### Continuidad y recuperación de la instalación
+
+El operador autorizado de infraestructura puede trasladar todos los negocios de la instalación local con sus cuentas, permisos, asignaciones, saldos, archivos registrados e historial. Esta operación técnica es independiente de la exportación de viajes por negocio. La copia cifrada y su llave se custodian por separado. El destino requiere la estructura compatible y las tablas vacías. La recuperación debe conservar los identificadores, las relaciones y los consecutivos sin volver a generar solicitudes ni documentos. Cada usuario inicia sesión de nuevo.
+
+La [guía de infraestructura](infraestructura-y-recuperacion.md) describe cómo reconstruir y comprobar los componentes. Se acepta la recuperación cuando el contenido coincide, los documentos se abren y se mantiene el aislamiento entre negocios. Una llave incorrecta, datos alterados, una instalación incompatible o un destino ocupado deben impedir la carga. Una falla durante la importación revierte la transacción.
+
 ### Prueba en el Mac
 
-Después de clonar el repositorio y abrir Docker Desktop, ejecutar estos comandos en la raíz para una instalación local nueva.
+Después de clonar el repositorio y abrir Docker Desktop, ejecutar estos comandos en la raíz solo para una demostración local nueva. Si se recuperarán datos existentes, seguir la [restauración en el equipo nuevo](infraestructura-y-recuperacion.md#restauración-en-el-equipo-nuevo) y omitir la creación de cuentas de prueba.
 
 ```bash
 npm ci

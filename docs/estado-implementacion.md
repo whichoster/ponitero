@@ -1,5 +1,22 @@
 # Estado de implementación
 
+## Recuperación local comprobada el 19 de diciembre de 2026
+
+Se añadió la [guía de infraestructura y recuperación](infraestructura-y-recuperacion.md) con los comandos `db:backup`, `db:restore`, `db:migrate` y `start:local`. La copia de datos y su llave se mantienen fuera de Git. El origen continuó disponible y la verificación se realizó en un segundo proyecto de Supabase con volúmenes y puertos independientes.
+
+| Prueba | Evidencia |
+|---|---|
+| Construcción desde cero | En una copia limpia de los archivos de Git, `npm ci` instaló dependencias con Node.js 22. Las 28 migraciones, hasta `20261216000000`, crearon la base vacía. Se generó su propio `api/.env`. NestJS y Next.js compilaron en ambas carpetas. |
+| Respaldo y restauración | La verificación previa detectó un destino vacío. La carga comparó los conteos y el contenido de las 43 tablas de `campo`, `auth.users` y `auth.identities`. Una comparación independiente, excluidos los campos de enlaces invalidados, confirmó la igualdad de contenido, dos secuencias y cuatro disparadores. Incluyó PDF, XML, evidencias e historial. |
+| Prevención de errores | Se rechazaron una copia alterada, una llave ajena, una migración editada con el mismo número y una segunda importación sobre el destino ocupado. |
+| Reversión de una carga fallida | En el ensayo, una restricción temporal en viajes provocó el error SQLSTATE 23514. Quedaron cero cuentas, negocios y viajes y ningún disparador de aplicación deshabilitado. Retirada la restricción, la restauración se completó. |
+| Aplicación recuperada | Con `npm run start:local`, la web, recuperación de contraseña, salud y OpenAPI respondieron HTTP 200. Tres cuentas de demostración iniciaron sesión. El Dueño y el Encargado asignado consultaron el expediente con datos distintos según permisos. El Dueño descargó el PDF y la cuenta de otro negocio recibió HTTP 404 para expediente y PDF. |
+| Procesos de negocio | Los siete grupos de `npm run validar:historias` pasaron en la base restaurada. El guion revirtió sus filas de prueba. |
+
+El ensayo se hizo en macOS sobre el mismo equipo con una instancia aislada y comprobaciones HTTP. El traslado físico a otra computadora, otros sistemas operativos y el despliegue en la nube quedan fuera de esta verificación.
+
+## Revisión funcional
+
 **Revisión del 18 de diciembre de 2026.** Las [historias HU-01 a HU-24](historias-usuario.md) describen las decisiones del usuario. El [análisis funcional](analisis-funcional.md) contiene las fórmulas, los estados y los criterios de aceptación. Esta bitácora distingue los resultados de la revisión actual de la evidencia acumulada de entregas anteriores.
 
 ## Verificación de historias y cálculos

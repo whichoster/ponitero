@@ -4,11 +4,11 @@ Las [historias de usuario](historias-usuario.md) explican quién puede actuar y 
 
 ## Retomar desde otro equipo
 
-1. Clonar el [repositorio](https://github.com/whichoster/ponitero) y usar la rama `main`. Si el repositorio ya existe en el equipo, actualizarlo con `git pull --ff-only origin main`.
-2. Seguir la [configuración local](../README.md) con Node.js 22 o posterior, npm y Supabase local. El repositorio incluye el código, las migraciones, la semilla de demostración y estos Markdown.
-3. Leer las [instrucciones del proyecto](../AGENTS.md). Ejecutar `npm run validar:historias` con la demostración local preparada y `npm run build` desde la raíz. Verificar aparte las pantallas y permisos afectados y registrar la evidencia en el estado de implementación.
+1. Si se conservarán los datos actuales, detener las escrituras y ejecutar `npm run db:backup` en el origen. Verificar la copia y trasladar la llave por un canal separado.
+2. Clonar el [repositorio](https://github.com/whichoster/ponitero). Seguir la [guía de infraestructura y recuperación](infraestructura-y-recuperacion.md) con Node.js 22 o posterior, npm, Docker y Supabase local. Para restaurar elegir la revisión de la copia antes de crear la base. Para una demostración nueva usar `main`.
+3. Leer las [instrucciones del proyecto](../AGENTS.md). Ejecutar `npm run build` y `npm run start:local` desde la raíz. Comprobar el acceso y los documentos. Ejecutar `npm run validar:historias` en el entorno de pruebas con datos de demostración.
 
-Los registros, archivos adjuntos e historiales generados en Supabase local pertenecen a esa instalación. Para trasladar registros reales se requiere un respaldo autorizado de la base de datos y del almacenamiento. Los valores documentados aquí permiten recrear casos de prueba. Los PDF, las fotos, el XML original y las credenciales locales quedan fuera del repositorio.
+El respaldo incluye los registros e historiales de todos los negocios, las cuentas de correo y los PDF, evidencias y XML que la aplicación almacena en PostgreSQL. Las fotos o archivos que solo existan en el equipo requieren un traslado separado. Los datos, la llave privada y las credenciales locales quedan fuera del repositorio.
 
 ## Decisiones operativas para retomar el flujo
 

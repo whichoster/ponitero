@@ -1,5 +1,6 @@
 # Documentación de ponitero
 
+- [Infraestructura, despliegue y recuperación](infraestructura-y-recuperacion.md) — instalación limpia, respaldo cifrado, restauración en otro equipo, verificación y regreso a la versión anterior.
 - [Historias de usuario](historias-usuario.md) — 24 historias con actores, decisiones, criterios de aceptación y controles por proceso.
 - [Análisis funcional](analisis-funcional.md) — definición completa de participantes, permisos, operación, fórmulas, casos de referencia, arquitectura y alcance fiscal.
 - [Cálculos y variables](analisis-funcional.md#unidades-y-fuentes-de-los-importes) — 13 reglas, redondeo, bases de peso, gastos, costo, margen y saldos.

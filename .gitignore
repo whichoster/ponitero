@@ -3,6 +3,15 @@ node_modules/
 dist/
 .env
 .env.local
+.env.*
+!.env.example
+respaldos/
+*.sql.gz.enc
+*.clave.json
+*.dump
+*.backup
+*.sql.gz
+*.enc.parcial
 supabase/.temp/
 *.tsbuildinfo
 supabase/.branches/

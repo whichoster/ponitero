@@ -9,10 +9,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "concurrently -k 'npm run dev -w api' 'npm run dev -w web'",
+    "dev": "concurrently -k \"npm run dev -w api\" \"npm run dev -w web\"",
     "build": "npm run build -w api && npm run build -w web",
+    "start:local": "concurrently -k \"node --env-file=api/.env api/dist/main.js\" \"next start web -H 127.0.0.1 -p 3000\"",
     "db:start": "supabase start",
     "db:configure": "node scripts/configure.mjs",
+    "db:migrate": "supabase migration up --local",
+    "db:backup": "node scripts/respaldo-local.mjs respaldar",
+    "db:restore": "node scripts/respaldo-local.mjs restaurar",
     "demo": "node --env-file=api/.env scripts/demo.mjs",
     "validar:historias": "npm run build -w api && node --env-file=api/.env scripts/validar-historias.mjs"
   },

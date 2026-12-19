@@ -1509,7 +1509,7 @@ class CampoController {
       const { role, permisos } = await access(sql, negocio, user.id, false, datos.accion === 'cancelarViaje');
       if (esOperativo(role)) {
         const permitido = datos.accion === 'compra' ? permisos.capturarTickets
-          : datos.accion === 'confirmarCompra' || datos.accion === 'aprobarPrecioCompra' || ['resolverGasto','resolverLoteGastos'].includes(datos.accion) ? permisos.revisarOperaciones
+          : datos.accion === 'confirmarCompra' || datos.accion === 'aprobarPrecioCompra' || ['resolverGasto','resolverLoteGastos','asignarBeneficiarioGasto'].includes(datos.accion) ? permisos.revisarOperaciones
           : ['gasto','gastos','guardarBorradorGasto','completarBorradorGasto'].includes(datos.accion) ? permisos.capturarGastos
           : ['cancelarCompra','cancelarViaje'].includes(datos.accion);
         if (!permitido) throw new ForbiddenException('No tienes permiso para realizar esta operación.');
@@ -1518,7 +1518,7 @@ class CampoController {
         }
       }
       const actual = await this.verifyTrip(sql, negocio, viaje, user.id, role);
-      if (esOperativo(role) && actual.cerrado_en && ['resolverGasto','resolverLoteGastos'].includes(datos.accion)) {
+      if (esOperativo(role) && actual.cerrado_en && ['resolverGasto','resolverLoteGastos','asignarBeneficiarioGasto'].includes(datos.accion)) {
         throw new ForbiddenException('La revisión posterior al cierre corresponde a Administración.');
       }
       if (!actual.acuerdos && datos.accion !== 'cancelarViaje') throw new ConflictException('Completa los datos de apertura del viaje.');

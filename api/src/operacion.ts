@@ -79,6 +79,7 @@ export const operacion = z.discriminatedUnion('accion', [
   z.object({ accion:z.literal('completarBorradorGasto'), borrador:z.uuid(), ticket:z.uuid() }),
   z.object({ accion:z.literal('resolverCorreccionGasto'), correccion:z.uuid(),
     decision:z.enum(['aprobada','rechazada']), motivo:texto }),
+  z.object({ accion:z.literal('asignarBeneficiarioGasto'), gasto:z.uuid(), beneficiario:gasto.shape.beneficiario }),
   z.object({ accion: z.literal('resolverGasto'), gasto: z.uuid(), estado: z.enum(['aprobado','devuelto']),
     motivo: texto.optional() }),
   z.object({ accion: z.literal('resolverLoteGastos'), gastos:z.array(z.uuid()).min(1).max(100),
@@ -213,7 +214,12 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
     where (r.ambito='viaje' and r.referencia=t.id::text)
       or r.ambito in ('finca','productor')
     order by r.ambito,r.referencia,r.concepto` : [];
-  const sugerencias = incluirTarifas ? await sql`
+  const sugerencias = incluirTarifas ? await tarifasPorTicket(sql,viaje) : [];
+  return { resumen, planes, compras, comprasCanceladas, remisiones, gastos, abonos, recepcion, entrega, ticketFabrica, tarifas, sugerencias };
+}
+
+function tarifasPorTicket(sql: Sql, viaje: string, ticket?: string) {
+  return sql`
     select distinct on (c.id,r.concepto) c.id ticket,r.concepto,r.tarifa,
       round(c.kg*r.tarifa/1000,2) importe
     from campo.compras c join campo.trips t on t.id=c.viaje
@@ -222,8 +228,8 @@ export async function expediente(sql: Sql, viaje: string, incluirTarifas = true)
         or (r.ambito='finca' and r.referencia=c.finca)
         or (r.ambito='productor' and r.referencia=c.productor))
     where c.viaje=${viaje} and c.cancelada_en is null
-    order by c.id,r.concepto,case r.ambito when 'viaje' then 1 when 'finca' then 2 else 3 end` : [];
-  return { resumen, planes, compras, comprasCanceladas, remisiones, gastos, abonos, recepcion, entrega, ticketFabrica, tarifas, sugerencias };
+      ${ticket ? sql`and c.id=${ticket} and r.concepto in ('corte','estiba')` : sql``}
+    order by c.id,r.concepto,case r.ambito when 'viaje' then 1 when 'finca' then 2 else 3 end`;
 }
 
 export async function borradoresAlCierre(sql: Sql, viaje: string) {
@@ -263,7 +269,7 @@ export async function registrarOperacion(
     if (existente) return { entrega: existente, existente: true };
   }
   if (actual.reasignado_en) throw new ConflictException('El expediente del viaje reasignado es de solo lectura.');
-  if (actual.cerrado_en && !['gasto','gastos','revision','resolverCorreccionGasto','resolverGasto','resolverLoteGastos','abono'].includes(datos.accion)) {
+  if (actual.cerrado_en && !['gasto','gastos','asignarBeneficiarioGasto','revision','resolverCorreccionGasto','resolverGasto','resolverLoteGastos','abono'].includes(datos.accion)) {
     throw new ConflictException('El viaje ya está cerrado.');
   }
   if (!['acuerdos','cancelarViaje'].includes(datos.accion) && !actual.acuerdos) {
@@ -384,8 +390,15 @@ export async function registrarOperacion(
           bruto,tara,descuentos,precio_sugerido)
           values(${viaje},${datos.folio},${finca},${productor},${variedad},
           ${datos.kg},${datos.tarifa ?? null},${datos.reserva},${datos.claveCaptura ?? null},${bruto},${tara},${descuentos},${precioSugerido}) returning *`;
+        const tarifas = (await tarifasPorTicket(sql,viaje,nuevo.id)).filter(item => Number(item.importe)>0);
+        const gastos = tarifas.length ? await sql`
+          insert into campo.gastos(viaje,ticket,concepto,fecha,tarifa,importe,origen)
+          select ${viaje},${nuevo.id},p.concepto,(now() at time zone 'America/Mexico_City')::date,p.tarifa,p.importe,'automatico'
+          from jsonb_to_recordset(${sql.json(tarifas.map(({concepto,tarifa,importe})=>({concepto,tarifa,importe})))}::jsonb)
+            as p(concepto text,tarifa numeric,importe numeric)
+          returning id,concepto,tarifa,importe` : [];
         await generarReporteCompra(sql, viaje, negocio, nuevo.id);
-        return { nuevo };
+        return { nuevo, gastos };
       }
       const [nuevo] = await sql`update campo.compras set folio=${datos.folio},finca=${datos.finca},
         variedad=${variedad},peso_confirmado_en=case when kg=${datos.kg}::numeric then peso_confirmado_en end,
@@ -487,11 +500,23 @@ export async function registrarOperacion(
           (viaje,ticket,concepto,fecha,beneficiario,tarifa,importe,origen,motivo,cantidad,tarifa_unitaria)
           values(${viaje},${entrada.ticket ?? null},${concepto},${entrada.fecha},${entrada.beneficiario},
           ${tarifaTonelada ?? null},${importeCapturado},${entrada.origen},${entrada.motivo ?? null},${cantidad},${tarifaUnitaria})
+          ${borradorId ? sql`on conflict (ticket,concepto) do update
+            set fecha=excluded.fecha,beneficiario=excluded.beneficiario,tarifa=excluded.tarifa,
+              importe=excluded.importe,origen=excluded.origen,requiere_revision_ticket=false
+            where campo.gastos.origen='automatico' and campo.gastos.beneficiario is null and campo.gastos.estado='pendiente'` : sql``}
           returning id,concepto,importe,cantidad,tarifa_unitaria`;
+        if (!registro) throw new ConflictException('Ya existe un gasto vinculado. Revisa el registro de este folio.');
         cambios.push(registro);
       }
       if (borradorId) await sql`delete from campo.borradores_gasto where id=${borradorId}`;
       return { gastos: cambios };
+    }
+    case 'asignarBeneficiarioGasto': {
+      const [nuevo] = await sql`update campo.gastos set beneficiario=${datos.beneficiario}
+        where viaje=${viaje} and id=${datos.gasto} and estado in ('pendiente','devuelto')
+          and origen='automatico' and beneficiario is null returning id,beneficiario`;
+      if (!nuevo) throw new ConflictException('El gasto cambió o ya tiene beneficiario. Recarga el expediente.');
+      return { nuevo };
     }
     case 'resolverGasto':
     case 'resolverLoteGastos': {
@@ -501,7 +526,7 @@ export async function registrarOperacion(
       if (datos.estado === 'devuelto' && !datos.motivo) throw new BadRequestException('Indica el motivo de devolución.');
       const ids = datos.accion === 'resolverGasto' ? [datos.gasto] : datos.gastos;
       if (new Set(ids).size !== ids.length) throw new BadRequestException('Selecciona cada gasto una sola vez.');
-      const previos = await sql`select id,estado,importe,requiere_revision_ticket from campo.gastos
+      const previos = await sql`select id,estado,importe,requiere_revision_ticket,beneficiario from campo.gastos
         where viaje=${viaje} and id=any(${ids}::uuid[]) and estado='pendiente' for update`;
       if (previos.length !== ids.length) throw new ConflictException('La selección cambió. Recarga el expediente.');
       if (datos.estado === 'aprobado') {
@@ -520,6 +545,9 @@ export async function registrarOperacion(
         }
       }
       const importes = datos.estado==='aprobado' ? await importesDeCorteYEstiba(sql,ids) : [];
+      if (datos.estado==='aprobado' && previos.some(gasto=>!gasto.beneficiario)) {
+        throw new ConflictException('Indica el beneficiario del gasto antes de aprobarlo.');
+      }
       const nuevos = await sql`update campo.gastos g set estado=${datos.estado},requiere_revision_ticket=false,
         motivo_resolucion=${datos.motivo ?? null},
         importe=coalesce((select p.importe from jsonb_to_recordset(${sql.json(importes.map(({id,importe})=>({id,importe})))}::jsonb)
@@ -538,7 +566,7 @@ export async function registrarOperacion(
       return { previo, propuesta };
     }
     case 'resolverCorreccionGasto': {
-      const [previo] = await sql`select c.*,g.estado,g.importe,g.requiere_revision_ticket from campo.correcciones_gasto c
+      const [previo] = await sql`select c.*,g.estado,g.importe,g.requiere_revision_ticket,g.beneficiario from campo.correcciones_gasto c
         join campo.gastos g on g.id=c.gasto where g.viaje=${viaje} and c.id=${datos.correccion}`;
       if (!previo || previo.decision) throw new ConflictException('La propuesta ya se resolvió o no está disponible.');
       if (datos.decision==='aprobada') {
@@ -553,6 +581,7 @@ export async function registrarOperacion(
         }
         if (previo.estado_propuesto==='aprobado') {
           const [calculado] = await importesDeCorteYEstiba(sql,[previo.gasto]);
+          if (!previo.beneficiario) throw new ConflictException('Indica el beneficiario del gasto antes de aprobarlo.');
           if (calculado && previo.requiere_revision_ticket && Number(calculado.importe)!==Number(previo.importe_propuesto)) {
             throw new ConflictException('El nuevo importe debe coincidir con el peso confirmado de '+calculado.folio+
               ' y su tarifa por tonelada ($'+calculado.importe+').');

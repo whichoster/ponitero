@@ -187,6 +187,12 @@ En localhost se comprobó la solicitud en el navegador y la apertura del formula
 
 Para habilitar el correo en producción, configurar la URL del sitio y el servicio SMTP de Supabase Auth, y publicar la [plantilla de recuperación](../supabase/templates/recovery.html) en la configuración de correo del proyecto hospedado. La plantilla y el envío se verificaron en el entorno local.
 
+### Corte y Estiba al guardar el ticket de origen
+
+Ponitero genera los gastos pendientes de Corte y Estiba con el neto del ticket y las tarifas guardadas. Prioriza viaje, finca y productor. La captura registra el origen automático y deja el beneficiario por asignar. La aprobación exige confirmar el peso y contar con beneficiario. Un borrador puede completar el gasto automático pendiente del mismo concepto.
+
+En Supabase local se aplicó la migración del beneficiario de gastos automáticos. Por API se verificaron la precedencia de tarifas, el peso neto con bruto, tara y descuentos, la captura sin tarifa, el reintento sin duplicados, la integración con el borrador, los permisos y los bloqueos de aprobación por peso provisional o beneficiario faltante. Con 22,000 kg, Corte a $450.00/t quedó en $9,900.00 y Estiba a $100.00/t quedó en $2,200.00. En el navegador, como Estibador, ambos importes aparecieron pendientes en **Gastos y chofer**. En otra captura de prueba se confirmó el peso, se completaron los beneficiarios y se aprobaron los gastos por $12,100.00 en total.
+
 ## Pendientes funcionales
 
 - **Cobranza.** Están disponibles la previsualización, reversión y anulación con historial. En Supabase local se verificaron la reversión de aplicaciones por viaje y de flete agrupado, devolución de adelanto, corrección de depósito, aplicaciones y devoluciones de créditos de cliente y excedentes de productor, restauración del ajuste, anulación y reemisión del documento, bloqueo por dependencias, doble reversión y negocio ajeno. También se comprobó que previsualizar deja los saldos guardados intactos. La API en localhost mostró el historial a Administración y rechazó la reversión desde otro negocio con HTTP 404. La compilación pasó con Node.js 22. Las pruebas de saldos revirtieron sus datos temporales.
@@ -264,3 +270,7 @@ Por API se verificó que una corrección a 9,800 kg recalcula la estimación a $
 En localhost, una cuenta de Dueño revisó dos borradores de Corte y Estiba de distintas cuentas, confirmó el descarte con motivo y cerró el viaje. El expediente cerrado mostró los dos registros en **Historial de borradores descartados**, con responsable, fecha y motivo. El costo de gastos aprobados permaneció en $0.00. La API rechazó el motivo ausente y la confirmación ausente o desactualizada, conservando el viaje abierto y sus borradores en los tres intentos. También se comprobó el bloqueo de una cuenta de otro negocio. La compilación pasó con Node.js 22.
 
 Consulta las reglas y los criterios de aceptación en el [análisis funcional](analisis-funcional.md).
+
+### Precarga de gastos y tickets por viaje y folio
+
+En localhost, Administración cambió entre dos folios de un mismo viaje y verificó los gastos guardados de cada uno. Los canastos mostraron 7 × $30.00 en el primer folio y 3 × $25.00 en el segundo. Una partida adicional sin guardar dejó de mostrarse al cambiar de folio. Al reabrir un borrador de Corte se recuperaron la fecha del 10 de diciembre, el beneficiario registrado y la tarifa de $124.50/t. Al recargar y volver a iniciar sesión se recuperaron el folio y los pesos bruto, tara y neto del borrador de origen. Pasó la compilación con Node.js 22. La corrección del ticket de fábrica quedó comprobada por compilación.
